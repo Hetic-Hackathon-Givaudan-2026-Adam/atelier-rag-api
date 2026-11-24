@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets / local config
+.env
+.claude/
+
+# Givaudan challenge data: not published (see data/README.md)
+data/compositions_parfumees.json
+data/compositions_parfumees.csv
+data/referentiel_ingredients.csv
+data/*.npz
+*.sqlite3
+
+# Misc
+node_modules/
+.DS_Store
+*.log
+logs/

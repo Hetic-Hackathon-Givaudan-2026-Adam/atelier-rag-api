@@ -1,0 +1,62 @@
+{
+  "FB-002": {
+    "technicalName": "Vert de figue basilic",
+    "displayName": "Figuier Basilic",
+    "source": "relu",
+    "llmProposal": "Citron Vert"
+  },
+  "FB-003": {
+    "technicalName": "Blueberry muffin",
+    "displayName": "Myrtille Pâtissière",
+    "source": "relu",
+    "llmProposal": "Framboise Gourmande"
+  },
+  "FB-004": {
+    "technicalName": "Fabric conditioner LR1007",
+    "displayName": "Pêche Veloutée",
+    "source": "relu",
+    "llmProposal": "Pêche Abricotée"
+  },
+  "FB-006": {
+    "technicalName": "Key Lime cream",
+    "displayName": "Zeste Fondant",
+    "source": "relu",
+    "llmProposal": "Citron Frais"
+  },
+  "FB-007": {
+    "technicalName": "Mango peach",
+    "displayName": "Mangue Solaire",
+    "source": "relu",
+    "llmProposal": "Mangue Fraiche"
+  },
+  "FB-008": {
+    "technicalName": "Quince rum",
+    "displayName": "Coing Gourmand",
+    "source": "llm",
+    "llmProposal": "Coing Gourmand"
+  },
+  "FB-009": {
+    "technicalName": "Shampoo HR1009",
+    "displayName": "Pamplemousse Pétillant",
+    "source": "relu",
+    "llmProposal": "Pamplemousse Frais"
+  },
+  "FB-010": {
+    "technicalName": "Shower gel GM1006",
+    "displayName": "Rosée Fruitée",
+    "source": "relu",
+    "llmProposal": "Ananas Vif"
+  },
+  "FB-012": {
+    "technicalName": "Masculine MG1006",
+    "displayName": "Bois Poivré",
+    "source": "relu",
+    "llmProposal": "Écorce de Cèdre"
+  },
+  "FB-015": {
+    "technicalName": "AP Roll-on UR1007",
+    "displayName": "Sentier de Garrigue",
+    "source": "relu",
+    "llmProposal": "Romarin Bleu"
+  }
+}
