@@ -149,7 +149,9 @@ def chat(req: ChatRequest, user: Annotated[Identity, Depends(require_client)]):
         state["existingClient"] = any(row.get("status") not in ("draft", None) for row in records)
     try:
         return services.engine.turn(state, user_input, context)
-    except (llm.Unavailable, retrieval.CatalogUnavailable) as error:
+    except llm.Unavailable as error:
+        raise HTTPException(503, {"code": "ollama_unavailable", "message": str(error)}) from error
+    except retrieval.CatalogUnavailable as error:
         raise HTTPException(503, str(error)) from error
 
 

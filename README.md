@@ -8,22 +8,40 @@
 - **But** : comprendre le brief d'un client (conversation ou document importé) et lui proposer
   **3 assemblages** tirés de la banque de créations invendues de Givaudan, ou transmettre son brief à un expert.
 - **Stack** : Python, **FastAPI**, **Ollama en local** avec `bge-m3` (recherche) et `qwen2.5:3b` (extraction).
-- **Aucune API externe, aucune donnée envoyée à l'extérieur** : tout tourne sur l'ordinateur.
+- **Données** : l’IA tourne en local. Supabase Auth vérifie les sessions et PostgreSQL conserve les données métier.
 - **Documentation interactive (Swagger)** : http://127.0.0.1:8001/docs une fois l'API lancée.
 
-### Démarrage rapide (Windows)
+## Démarrage rapide
 
-1. Installer [Python 3.10+](https://www.python.org) et [Ollama](https://ollama.com), puis les deux modèles :
-   `ollama pull bge-m3` et `ollama pull qwen2.5:3b`.
-2. Dans le dossier du projet : `python -m venv .venv` puis
-   `.venv\Scripts\python.exe -m pip install -r requirements.txt`.
-3. Déposer les fichiers de données du challenge dans `data/` (ils ne sont **pas publiés** : voir
-   [data/README.md](data/README.md)).
-4. Lancer : `.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001`.
-5. Ouvrir le site [atelier-site](https://github.com/Hetic-Hackathon-Givaudan-2026-Adam/atelier-site) sur
-   `http://localhost:3000` : la pastille passe à « IA locale connectée ».
+Depuis `atelier-rag-api`, créer l’environnement Python et installer les dépendances :
 
-Le détail de chaque étape est plus bas.
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Exporter les variables d’environnement avant de démarrer FastAPI. Le fichier `.env.example`
+sert de modèle. Un lancement direct avec Uvicorn utilise l’environnement du processus.
+
+```bash
+export SUPABASE_URL='https://votre-projet.supabase.co'
+export SUPABASE_ANON_KEY='votre-clé-publique'
+export ALLOWED_ORIGINS='http://localhost:5500,http://127.0.0.1:5500'
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+Sous Windows, utiliser `python -m venv .venv`, remplacer `.venv/bin/python` par
+`.venv\Scripts\python.exe` et définir les variables avec `$env:NOM = "valeur"` dans PowerShell.
+
+- Utiliser le même projet Supabase que le frontend, avec les migrations SQL d’Atelier appliquées.
+- `SUPABASE_ANON_KEY` accepte une clé publiable ou une clé `anon` legacy.
+  Renseigner `SUPABASE_SERVICE_ROLE_KEY` dans l’environnement **serveur** pour activer la suppression de compte.
+- Le site lancé avec `python3 server.py` écoute sur le port **5500**. Ajouter son origine exacte
+  à `ALLOWED_ORIGINS` si elle diffère des valeurs ci-dessus.
+- Vérifier le démarrage sur **http://127.0.0.1:8001/health** et ouvrir Swagger sur **http://127.0.0.1:8001/docs**.
+- Pour activer l’IA et la recommandation, lancer Ollama avec `qwen2.5:3b` et `bge-m3` installés et
+  placer les fichiers du challenge dans `data/` ou définir `ATELIER_DATA_DIR`.
+  [Format du catalogue](data/README.md)
 
 ## Équipe
 
@@ -43,11 +61,8 @@ API qui donne son « intelligence » au site **Givaudan Atelier**
   interne est calculé pour l'équipe commerciale : il n'est **jamais montré au client**.
 - Les assemblages refusés par le client ne sont **jamais reproposés**. Ceux qu'il a aimés portent une étiquette.
 
-**Tout tourne sur l'ordinateur** avec Ollama : aucune API externe, aucune donnée envoyée à l'extérieur.
-
-L'API renvoie exactement les mêmes formes de données que les deux fonctions simulées du site
-(`getAssistantTurn` et `analyzeBrief`) : le site l'utilise quand elle répond, et garde sa simulation sinon
-(voir « Branchement du site »).
+FastAPI vérifie les jetons auprès de Supabase Auth. Les requêtes PostgREST utilisent
+le jeton de l’utilisateur pour appliquer les politiques RLS. Ollama traite le texte libre en local.
 
 ## Comment ça marche
 
@@ -59,43 +74,9 @@ L'API renvoie exactement les mêmes formes de données que les deux fonctions si
 
 Le LLM n'écrit jamais de message au client. Il n'invente ni assemblage, ni note, ni prix, ni délai, ni promesse.
 
-**Plan B automatique** : si Ollama est arrêté, trop lent (délai `LLM_TIMEOUT`, 20 s par défaut) ou
-renvoie un JSON invalide, l'API utilise les **règles de mots-clés du site** (même comportement qu'aujourd'hui).
-Le chemin utilisé (`llm` ou `keywords`) est écrit dans le journal et visible dans `GET /health`.
-
-## Installation (Windows, une seule fois)
-
-Prérequis : Python 3.10 ou plus, et [Ollama](https://ollama.com) lancé avec les deux modèles :
-
-```powershell
-ollama pull qwen2.5:3b
-```
-```powershell
-ollama pull bge-m3
-```
-
-Dans le dossier du projet :
-
-```powershell
-python -m venv .venv
-```
-```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-## Lancer l'API
-
-```powershell
-.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
-```
-
-- Swagger (documentation et essais) : **http://127.0.0.1:8001/docs**
-- Le port **8001** évite tout conflit avec l'ancienne API (8000) et le site (3000).
-- Au premier démarrage, les embeddings des compositions sont calculés puis mis en cache
-  (`data/embeddings_cache.npz`). Ils ne sont recalculés que si les données ou le modèle changent.
-- Au démarrage, le modèle de chat est préchargé (environ 20 s sur ce PC) pour que le premier message ne
-  dépasse pas le délai. Attendre la ligne `Chat model qwen2.5:3b loaded` dans le terminal avant la démo.
-- Si un modèle manque, l'API ne le télécharge pas : elle affiche dans le journal la commande `ollama pull …` à lancer.
+Quand Ollama ne peut pas analyser un tour de conversation, l’API renvoie un statut 503 avec
+le code `ollama_unavailable`. Le site peut alors simuler la conversation. Le choix explicite
+`USE_LLM=0` utilise les mots-clés côté API. Le démarrage ne télécharge aucun modèle.
 
 ### Changer de modèle
 
@@ -111,19 +92,22 @@ $env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app
 |---|---|---|
 | `CHAT_MODEL` | `qwen2.5:3b` | Modèle d'extraction |
 | `EMBED_MODEL` | `bge-m3` | Modèle d'embeddings |
-| `LLM_TIMEOUT` | `20` | Délai maximum (s) pour un message ; au-delà → mots-clés |
+| `LLM_TIMEOUT` | `20` | Délai maximum (s) pour un message ; au-delà, Ollama est signalé indisponible |
 | `LLM_IMPORT_TIMEOUT` | `60` | Délai maximum (s) pour lire un document entier |
 | `MATCH_THRESHOLD` | `0.80` | Score minimum pour l'étiquette « Très proche de votre brief » |
 | `NO_MATCH_THRESHOLD` | `0.55` | En dessous : « aucun assemblage ne correspond » → expert |
 | `STRICT_CONSTRAINTS` | `0` | `1` = ne jamais proposer une composition dont les exigences sont inconnues |
-| `ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Sites autorisés à appeler l'API (CORS) |
+| `ALLOWED_ORIGINS` | `http://localhost:5500,http://127.0.0.1:5500` | Sites autorisés à appeler l'API (CORS) |
+| `SUPABASE_URL` | Requis | URL du projet Supabase |
+| `SUPABASE_ANON_KEY` | Requis | Clé publique pour Auth et PostgREST |
+| `SUPABASE_SERVICE_ROLE_KEY` | Facultatif | Clé privée du serveur pour la suppression de compte |
 | `USE_LLM` | `1` | `0` = mots-clés uniquement |
 
 ## Les données
 
 Fichiers fournis par Givaudan pour le challenge, **non publiés** dans ce dépôt (voir [data/README.md](data/README.md)) :
 `compositions_parfumees.json` (utilisé), `compositions_parfumees.csv` (même contenu, gardé pour référence)
-et `referentiel_ingredients.csv`. Sans eux, l'API ne démarre pas et les tests qui en dépendent sont ignorés.
+et `referentiel_ingredients.csv`. L’API démarre sans catalogue et les tests qui en dépendent sont ignorés.
 
 - **50 compositions**, dont **38 gardées**. Les **12 exclues** ont `proposable = non` :
   8 sont « vendue » et 4 « à reformuler » (elles contiennent du Lilial).
@@ -279,13 +263,13 @@ Envoi d'un fichier (champ `file`, en `multipart`). Réponse identique à `analyz
 
 ## Confidentialité (RGPD)
 
-- **100 % local** : Ollama tourne sur l'ordinateur ; aucune donnée ne sort de la machine.
+- **Traitement local du document** : le fichier est lu en mémoire par l’API et l’analyse Ollama reste locale. La validation du brief peut enregistrer les champs extraits et le nom du fichier dans Supabase.
 - **Les documents importés ne sont jamais enregistrés** : ils sont lus en mémoire puis oubliés.
   Ni le fichier ni son texte n'apparaissent dans les journaux, qui ne contiennent que la taille et les champs trouvés.
 - **Aucune session côté serveur** : la conversation reste dans le navigateur du client.
 - **Le potentiel (élevé / moyen / faible) est interne** : il est renvoyé dans `projectUpdates.potential`
   pour l'équipe commerciale, mais n'est jamais écrit dans un message au client.
-- CORS : seul le site local (`localhost:3000`) peut appeler l'API.
+- CORS : les origines du navigateur sont configurées dans `ALLOWED_ORIGINS`.
 
 ## Tests et benchmark
 
@@ -320,11 +304,12 @@ commande `ollama pull` à lancer.
 
 ## Branchement du site
 
-Le site [atelier-site](https://github.com/Hetic-Hackathon-Givaudan-2026-Adam/atelier-site) est branché sur
-cette API (adresse dans `js/config.js` du site, `http://127.0.0.1:8001` par défaut) :
+Le frontend utilise `ATELIER_API_URL` (par défaut `http://127.0.0.1:8001`).
+Il appelle `GET /health` pour afficher l’état du service. Les routes de conversation et d’import
+exigent un jeton Supabase. Les projets visibles par la conversation sont chargés par le backend
+via PostgREST selon le compte authentifié.
 
-- au chargement, il appelle `GET /health` ; une pastille indique « IA locale connectée » ou « Mode simulation » ;
-- `getAssistantTurn` appelle `POST /atelier/chat`, et l'import de brief appelle `POST /atelier/brief/import` ;
-- l'historique du client (assemblages refusés ou aimés, projets existants) est envoyé dans `context` ;
-- si l'API ou Ollama ne répond pas (arrêt, délai dépassé), le site **repasse automatiquement en simulation**,
-  sans erreur visible pour le client.
+Si la conversation ne peut pas joindre l’API ou qu’Ollama renvoie le code d’indisponibilité prévu,
+le site vérifie la session Supabase avant de passer en simulation. Chaque tour simulé est identifié
+et reste en mémoire dans le navigateur. Les erreurs d’authentification, de droits et de stockage
+restent visibles. L’import de fichiers reste traité par l’API.

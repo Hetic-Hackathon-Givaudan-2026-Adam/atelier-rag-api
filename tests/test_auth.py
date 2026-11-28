@@ -55,3 +55,28 @@ def test_account_deletion_requires_confirmation_and_server_key(monkeypatch):
         unavailable = client.post(path, headers=headers, json={"confirm": True, "password": "test"})
         assert unavailable.status_code == 503
         assert "indisponible" in unavailable.json()["detail"]
+
+
+def test_chat_distinguishes_ollama_unavailability_from_supabase_failure(monkeypatch):
+    def client_profile(url, headers, params):
+        if url.endswith("/user"):
+            return httpx.Response(200, json={"id": "test-client"})
+        if url.endswith("/profiles"):
+            return httpx.Response(200, json=[{"role": "client"}])
+        return httpx.Response(200, json=[])
+
+    monkeypatch.setattr(auth.http, "get", client_profile)
+    monkeypatch.setattr(main.llm, "extract", lambda *args, **kwargs: None)
+    client = client_without_catalog(monkeypatch)
+    monkeypatch.setattr(main.services, "use_llm", True)
+    with client:
+        headers = {"Authorization": "Bearer client"}
+        payload = {"projectState": {"step": "product"}, "userInput": {"type": "text", "text": "Gel douche"}}
+        response = client.post("/atelier/chat", headers=headers, json=payload)
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "ollama_unavailable"
+
+        monkeypatch.setattr(auth.http, "get", lambda *args, **kwargs: httpx.Response(503))
+        response = client.post("/atelier/chat", headers=headers, json=payload)
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Supabase Auth indisponible."
