@@ -1,5 +1,6 @@
 """Test fixtures: real data, deterministic lexical embeddings, no Ollama call."""
 import pytest
+from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from app import llm, main, retrieval
@@ -16,15 +17,30 @@ def bank():
     return retrieval.Bank.from_files(retrieval.LexicalEmbedder(), cache_path=None)
 
 
-@pytest.fixture
-def client(bank, monkeypatch):
+@contextmanager
+def api_client(bank, monkeypatch):
     # lexical cosine scores are lower than bge-m3 ones: thresholds are relaxed here,
     # the no-match tests set them explicitly.
     monkeypatch.setattr(retrieval, "NO_MATCH_THRESHOLD", 0.0)
     monkeypatch.setattr(retrieval, "MATCH_THRESHOLD", 0.0)
-    main.services.bank = bank
-    main.services.use_llm = False
+    monkeypatch.setattr(main.services, "bank", bank)
+    monkeypatch.setattr(main.services, "use_llm", False)
+    monkeypatch.setitem(main.app.dependency_overrides, main.require_client, lambda: None)
+    monkeypatch.setitem(main.app.dependency_overrides, main.require_user, lambda: None)
     with TestClient(main.app) as c:
+        yield c
+
+
+@pytest.fixture
+def client(bank, monkeypatch):
+    with api_client(bank, monkeypatch) as c:
+        yield c
+
+
+@pytest.fixture
+def brief_client(monkeypatch):
+    empty_bank = retrieval.Bank([], retrieval.LexicalEmbedder(), cache_path=None)
+    with api_client(empty_bank, monkeypatch) as c:
         yield c
 
 

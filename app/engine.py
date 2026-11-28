@@ -2,7 +2,7 @@
 
 Same steps, same French messages, same chips and same field names. Only two
 things change compared with the site:
-  (a) keyword detection -> LLM extraction (validated) with keyword fallback;
+  (a) validated LLM extraction combined with explicit keyword rules;
   (b) fixed blend sets -> retrieval in the composition bank (app/retrieval.py).
 Stateless: the site sends projectState + context on every call.
 """
@@ -13,7 +13,7 @@ import json
 import logging
 import re
 
-from . import llm, vocab
+from . import llm, retrieval, vocab
 from .retrieval import Bank, label_liked
 from .vocab import EDIT as E, KEYWORDS as K, STEPS
 
@@ -119,6 +119,8 @@ class Detector:
             return self._cache[text]
         kw = keyword_detect(text)
         ex = llm.extract(text) if (self.use_llm and text and text.strip()) else None
+        if self.use_llm and text.strip() and ex is None:
+            raise llm.Unavailable()
         self.path = "llm" if ex is not None else "keywords"
         log.info("Detection path: %s", self.path)
         d = dict(kw)
@@ -245,13 +247,21 @@ class _Turn:
         """Blends currently offered: the project's own, else the bank's — never a rejected one."""
         if s.get("blends"):
             return label_liked(self.without_rejected(list(s["blends"]), s), self.liked)
+        if s.get("noMatch"):
+            return []
         return self.blend_set(s)[0]
 
     def reveal_turn(self, s: dict, updates: dict, message: str | None = None, extra: dict | None = None) -> dict:
         """Reveal with fresh blends from the bank, or the no-match path (expert)."""
-        blends, no_match = self.blend_set(s)
+        try:
+            blends, no_match = self.blend_set(s)
+        except retrieval.CatalogUnavailable:
+            blends, no_match = [], True
+            explanation = "Le catalogue Givaudan est indisponible. Vous pouvez transmettre votre brief à l’équipe."
+        else:
+            explanation = vocab.MESSAGES["noMatch"] if no_match else (message or STEPS["reveal"]["message"](s))
         t = {
-            "message": vocab.MESSAGES["noMatch"] if no_match else (message or STEPS["reveal"]["message"](s)),
+            "message": explanation,
             "step": "reveal",
             "projectUpdates": {**updates, "blends": blends},
             "blends": blends,

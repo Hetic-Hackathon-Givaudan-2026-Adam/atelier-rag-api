@@ -9,13 +9,17 @@ import logging
 import os
 import threading
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Annotated, Optional
+from uuid import UUID
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field, SecretStr, StrictBool
+
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import brief_import, llm, retrieval
+from .auth import Identity, delete_own_account, require_client, require_user
 from .engine import Engine
 from .schemas import (BriefAnalysis, ChatRequest, Composition, ErrorResponse, SummaryRequest, SummaryResponse,
                       Turn)
@@ -35,12 +39,15 @@ services = Services()
 
 
 def build_bank() -> retrieval.Bank:
+    if not retrieval.COMPOSITIONS_JSON.is_file():
+        log.warning("Catalogue Givaudan absent. La recommandation est indisponible.")
+        return retrieval.Bank([], retrieval.LexicalEmbedder(), cache_path=None)
     models = llm.installed_models()
     if models is None:
         log.warning("Ollama is not reachable. Start it, then restart the API. Lexical search is used meanwhile.")
         return retrieval.Bank.from_files(retrieval.LexicalEmbedder())
     if not llm.model_installed(llm.CHAT_MODEL, models):
-        log.warning("Chat model %s is missing -> keyword fallback. Install it with:  ollama pull %s",
+        log.warning("Chat model %s is missing. Install it with:  ollama pull %s",
                     llm.CHAT_MODEL, llm.CHAT_MODEL)
     if not llm.model_installed(retrieval.EMBED_MODEL, models):
         log.warning("Embedding model %s is missing -> lexical search. Install it with:  ollama pull %s",
@@ -66,7 +73,7 @@ async def lifespan(app: FastAPI):
 
 
 DESCRIPTION = """API locale du prototype **Givaudan Atelier**. Tout tourne sur l'ordinateur (Ollama) :
-aucune donnée n'est envoyée à l'extérieur.
+les données métier sont conservées dans Supabase, tandis que l’extraction IA est locale.
 
 * `POST /atelier/chat` : un tour de la conversation « Créer un projet » (même contrat que `getAssistantTurn`).
 * `POST /atelier/brief/import` : lecture d'un brief PDF / Word / texte (même contrat que `analyzeBrief`).
@@ -75,8 +82,22 @@ aucune donnée n'est envoyée à l'extérieur.
 
 app = FastAPI(title="Givaudan Atelier — API RAG locale", version="1.0.0", description=DESCRIPTION, lifespan=lifespan)
 
-origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
+origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5500,http://127.0.0.1:5500").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["*"])
+
+
+class AccountDeletion(BaseModel):
+    password: SecretStr
+    confirm: StrictBool
+
+
+@app.post("/atelier/account/delete", tags=["Compte"])
+def delete_account(body: AccountDeletion, user: Annotated[Identity, Depends(require_client)]):
+    password = body.password.get_secret_value()
+    if not body.confirm or not password or len(password) > 4096:
+        raise HTTPException(422, "Confirmez la suppression et renseignez votre mot de passe.")
+    delete_own_account(user, password)
+    return {"deleted": True}
 
 
 @app.get("/health", tags=["Système"], summary="État de l'API, d'Ollama et des modèles")
@@ -95,7 +116,7 @@ def health():
         },
         "search": bank.embedder_name if bank else None,
         "compositions": {"kept": len(bank.compositions) if bank else 0, "excluded": len(bank.excluded) if bank else 0},
-        "last_extraction": dict(llm.LAST_PATH),
+        "catalog_available": bool(bank and bank.compositions),
     }
 
 
@@ -104,11 +125,43 @@ def health():
           description="Sans état : le site envoie `projectState`, `userInput` et `context` à chaque appel. "
                       "La réponse a exactement la forme renvoyée par `getAssistantTurn()` (js/assistant.js). "
                       "`projectUpdates.potential` est interne (équipe commerciale) et n'apparaît jamais dans un message.")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, user: Annotated[Identity, Depends(require_client)]):
     state = req.projectState.model_dump()
     user_input = req.userInput.model_dump(exclude_none=True) if req.userInput else None
     context = req.context.model_dump()
-    return services.engine.turn(state, user_input, context)
+    # Always reconstruct the project catalog from rows visible to this JWT.
+    if user is not None:
+        fields = "id,name,date:updated_at,product:state->product,status:state->status,brief:state->brief"
+        fields += ",blend:state->blend,favorite:state->favorite,blends:state->blends"
+        records = user.rows("projects", select=fields, client_id=f"eq.{user.user_id}",
+                            order="updated_at.desc", limit=100)
+        saved = {row["id"]: row for row in records}
+        for reference in (state.get("projectId"), (user_input or {}).get("projectId")):
+            if reference and reference not in saved:
+                try:
+                    reference = str(UUID(reference))
+                except (TypeError, ValueError):
+                    raise HTTPException(404, "Projet introuvable.") from None
+                row = user.rows("projects", select="id", id=f"eq.{reference}", client_id=f"eq.{user.user_id}")
+                if not row:
+                    raise HTTPException(404, "Projet introuvable.")
+        context["projects"] = records
+        state["existingClient"] = any(row.get("status") not in ("draft", None) for row in records)
+    try:
+        return services.engine.turn(state, user_input, context)
+    except (llm.Unavailable, retrieval.CatalogUnavailable) as error:
+        raise HTTPException(503, str(error)) from error
+
+
+class ProjectSave(BaseModel):
+    project: UUID
+    expected_revision: int = Field(ge=-1)
+    snapshot: dict
+
+
+@app.post("/atelier/projects/save", tags=["Projets"])
+def save_project(req: ProjectSave, user: Annotated[Identity, Depends(require_client)]):
+    return user.save_project(req.model_dump(mode="json"))
 
 
 @app.post("/atelier/brief/import", response_model=BriefAnalysis, tags=["Brief"],
@@ -118,27 +171,29 @@ def chat(req: ChatRequest):
           responses={413: {"model": ErrorResponse, "description": "Ce fichier dépasse 10 Mo."},
                      415: {"model": ErrorResponse, "description": "Format non pris en charge (.doc, image…)."},
                      422: {"model": ErrorResponse, "description": "Fichier vide ou sans texte lisible (scan)."}})
-async def import_brief(file: UploadFile = File(..., description="Brief .pdf, .docx ou .txt (10 Mo maximum)")):
+async def import_brief(user: Annotated[Identity, Depends(require_client)], file: UploadFile = File(..., description="Brief .pdf, .docx ou .txt (10 Mo maximum)")):
     name = file.filename or "brief"
     if brief_import.extension(name) not in brief_import.SUPPORTED:
         raise HTTPException(415, brief_import.MSG_FORMAT)
     data = await file.read(brief_import.MAX_BYTES + 1)
     try:
         return await run_in_threadpool(brief_import.analyze, name, data, services.use_llm)
+    except llm.Unavailable as error:
+        raise HTTPException(503, str(error)) from error
     except brief_import.ImportError_ as e:
         raise HTTPException(e.status, e.message) from None
     finally:
         del data  # nothing is kept in memory either
 
 
-@app.post("/atelier/summary", response_model=SummaryResponse, tags=["Brief"],
+@app.post("/atelier/summary", dependencies=[Depends(require_user)], response_model=SummaryResponse, tags=["Brief"],
           summary="Résumé du brief en français",
           description="`voice` : « client » (« Vous recherchez… ») ou « sales » (« Le client recherche… »).")
 def summary(req: SummaryRequest):
     return {"summary": build_brief_summary(req.fields.model_dump(), voice=req.voice)}
 
 
-@app.get("/atelier/compositions", response_model=list[Composition], tags=["Banque de compositions"],
+@app.get("/atelier/compositions", dependencies=[Depends(require_user)], response_model=list[Composition], tags=["Banque de compositions"],
          summary="Lister les compositions proposables")
 def list_compositions(famille: Optional[str] = Query(None, examples=["frais"], description="Mot de la famille olfactive"),
                       application: Optional[str] = Query(None, examples=["gel douche"])):
@@ -152,7 +207,7 @@ def list_compositions(famille: Optional[str] = Query(None, examples=["frais"], d
     return [c.public() for c in out]
 
 
-@app.get("/atelier/compositions/{composition_id}", response_model=Composition, tags=["Banque de compositions"],
+@app.get("/atelier/compositions/{composition_id}", dependencies=[Depends(require_user)], response_model=Composition, tags=["Banque de compositions"],
          summary="Détail d'une composition", responses={404: {"model": ErrorResponse}})
 def get_composition(composition_id: str):
     c = services.bank.find(composition_id)

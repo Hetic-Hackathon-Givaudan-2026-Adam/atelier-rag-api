@@ -116,6 +116,8 @@ def analyze(filename: str, data: bytes, use_llm: bool = True) -> dict:
 
     kw = keyword_detect(text)
     ex = llm.extract(text, extra_notes=referentiel_notes(), timeout=llm.LLM_IMPORT_TIMEOUT) if use_llm else None
+    if use_llm and ex is None:
+        raise llm.Unavailable()
     log.info("Brief import path: %s", "llm" if ex is not None else "keywords")
     ex = ex or {}
 

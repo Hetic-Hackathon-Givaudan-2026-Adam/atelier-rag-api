@@ -297,6 +297,10 @@ class SearchResult:
     candidates: int
 
 
+class CatalogUnavailable(RuntimeError):
+    pass
+
+
 class Bank:
     def __init__(self, compositions: list[Composition], embedder, excluded: list[dict] | None = None,
                  cache_path: Path | None = CACHE_PATH, data_path: Path | None = COMPOSITIONS_JSON):
@@ -376,6 +380,8 @@ class Bank:
 
     def search(self, brief: dict, rejected=(), liked: dict | None = None, k: int = 3,
                exclude_ids=()) -> SearchResult:
+        if not self.compositions:
+            raise CatalogUnavailable("Le catalogue de compositions Givaudan est indisponible.")
         rejected_l = {str(n).lower() for n in (rejected or [])}
         scored = [(c, s) for c, s in self.score_all(brief)
                   if c.name.lower() not in rejected_l and c.technical_name.lower() not in rejected_l
