@@ -13,35 +13,90 @@
 
 ## Démarrage rapide
 
-Depuis `atelier-rag-api`, créer l’environnement Python et installer les dépendances :
+### Linux ou WSL
+
+Depuis `atelier-rag-api` :
 
 ```bash
+cp -n .env.example .env
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Exporter les variables d’environnement avant de démarrer FastAPI. Le fichier `.env.example`
-sert de modèle. Un lancement direct avec Uvicorn utilise l’environnement du processus.
+### Windows (PowerShell)
 
-```bash
-export SUPABASE_URL='https://votre-projet.supabase.co'
-export SUPABASE_ANON_KEY='votre-clé-publique'
-export ALLOWED_ORIGINS='http://localhost:5500,http://127.0.0.1:5500'
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+Depuis `atelier-rag-api` :
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Sous Windows, utiliser `python -m venv .venv`, remplacer `.venv/bin/python` par
-`.venv\Scripts\python.exe` et définir les variables avec `$env:NOM = "valeur"` dans PowerShell.
+### Configurer et charger le fichier .env
 
-- Utiliser le même projet Supabase que le frontend, avec les migrations SQL d’Atelier appliquées.
+Modifier `.env` dans le dépôt backend. Utiliser des lignes `NOM=valeur`, avec des
+guillemets autour des chemins contenant des espaces. Ce fichier est ignoré par Git.
+Les variables déjà présentes dans l’environnement ont priorité lors du lancement
+avec Uvicorn et `--env-file`.
+
+```dotenv
+SUPABASE_URL=https://votre-projet.supabase.co
+SUPABASE_ANON_KEY=votre-cle-publique
+ALLOWED_ORIGINS=http://localhost:5500,http://127.0.0.1:5500
+OLLAMA_HOST=http://127.0.0.1:11434
+```
+
+- Utiliser le même projet Supabase que le frontend, avec les migrations Atelier appliquées.
 - `SUPABASE_ANON_KEY` accepte une clé publiable ou une clé `anon` legacy.
-  Renseigner `SUPABASE_SERVICE_ROLE_KEY` dans l’environnement **serveur** pour activer la suppression de compte.
-- Le site lancé avec `python3 server.py` écoute sur le port **5500**. Ajouter son origine exacte
-  à `ALLOWED_ORIGINS` si elle diffère des valeurs ci-dessus.
-- Vérifier le démarrage sur **http://127.0.0.1:8001/health** et ouvrir Swagger sur **http://127.0.0.1:8001/docs**.
-- Pour activer l’IA et la recommandation, lancer Ollama avec `qwen2.5:3b` et `bge-m3` installés et
-  placer les fichiers du challenge dans `data/` ou définir `ATELIER_DATA_DIR`.
-  [Format du catalogue](data/README.md)
+  `SUPABASE_SERVICE_ROLE_KEY` est facultative et reste dans le `.env` backend. Elle active la suppression de compte.
+- Pour une autre adresse de frontend, ajouter son origine exacte à `ALLOWED_ORIGINS`.
+- Les scripts Linux dans `atelier-site/scripts/` chargent le même fichier. Conserver un fichier
+  compatible Bash avec des fins de ligne LF pour ces scripts.
+
+### Ollama et catalogue
+
+Après installation d’Ollama, démarrer son service si nécessaire. Si une instance tourne
+déjà, utiliser cette instance. Dans un second terminal, installer les modèles pour
+la démonstration complète :
+
+```text
+ollama serve
+```
+
+```text
+ollama pull qwen2.5:3b
+ollama pull bge-m3
+ollama list
+```
+
+Ces commandes s’utilisent sous Linux et Windows. Avec un service Ollama distant ou un port
+différent, renseigner `OLLAMA_HOST`. Pour la recommandation, placer les fichiers du challenge
+dans `data/` ou définir `ATELIER_DATA_DIR`. Avec le catalogue, l’API utilise l’index vectoriel
+si le modèle d’embeddings est disponible et la recherche lexicale sinon.
+[Format du catalogue](data/README.md)
+
+Sans catalogue, FastAPI démarre avec une banque vide. Les parcours Supabase et les tours
+guidés restent disponibles, et le frontend peut proposer de transmettre le brief à un expert.
+Sans Ollama, les tours qui nécessitent l’extraction IA peuvent passer en simulation sur le site.
+`USE_LLM=0` active explicitement l’extraction par mots-clés côté API.
+
+### Lancer FastAPI
+
+Linux ou WSL :
+
+```bash
+.venv/bin/python -m uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8001
+```
+
+Windows (PowerShell) :
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8001
+```
+
+Vérifier [l’état de l’API](http://127.0.0.1:8001/health) ou ouvrir
+[Swagger](http://127.0.0.1:8001/docs). Le frontend écoute sur http://localhost:5500.
 
 ## Équipe
 
@@ -81,7 +136,7 @@ le code `ollama_unavailable`. Le site peut alors simuler la conversation. Le cho
 ### Changer de modèle
 
 ```powershell
-$env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+$env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8001
 ```
 
 (dans l'invite `cmd` : `set CHAT_MODEL=qwen2.5:7b`). Le 7b doit d'abord être installé : `ollama pull qwen2.5:7b`.
@@ -101,6 +156,8 @@ $env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app
 | `SUPABASE_URL` | Requis | URL du projet Supabase |
 | `SUPABASE_ANON_KEY` | Requis | Clé publique pour Auth et PostgREST |
 | `SUPABASE_SERVICE_ROLE_KEY` | Facultatif | Clé privée du serveur pour la suppression de compte |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | URL du service Ollama |
+| `ATELIER_DATA_DIR` | `data/` du dépôt | Répertoire des fichiers du catalogue. Préférer un chemin absolu en configuration |
 | `USE_LLM` | `1` | `0` = mots-clés uniquement |
 
 ## Les données
@@ -176,11 +233,41 @@ Pour une nouvelle composition sans nom, lancer le script :
 | Route | Rôle |
 |---|---|
 | `GET /health` | État de l'API, d'Ollama, des modèles installés, nombre de compositions gardées / exclues |
+| `POST /atelier/projects/save` | Création ou mise à jour d’un projet client avec contrôle de révision |
+| `POST /atelier/account/delete` | Suppression du compte de la session cliente, après confirmation et vérification du mot de passe |
 | `POST /atelier/chat` | Un tour de conversation (contrat de `getAssistantTurn`) |
 | `POST /atelier/brief/import` | Lecture d'un brief `.pdf`, `.docx` ou `.txt` (contrat de `analyzeBrief`) |
 | `POST /atelier/summary` | Résumé du brief : `{ fields, voice: "client" \| "sales" }` → `{ summary }` |
 | `GET /atelier/compositions` | Compositions proposables (`?famille=bois`, `?application=gel douche`) |
 | `GET /atelier/compositions/{id}` | Détail d'une composition (ex. `brise-de-calabre`) |
+
+### Authentification
+
+`GET /health` est public. Toutes les routes `/atelier/*` exigent le jeton d’accès
+de la session Supabase dans l’en-tête HTTP :
+
+```http
+Authorization: Bearer <jeton-acces-supabase>
+```
+
+Dans Swagger, utiliser **Authorize** avec le jeton d’un compte de test. Une session
+manquante ou invalide renvoie 401. Un compte sans le rôle requis renvoie 403.
+Les routes de conversation, d’import, de sauvegarde et de suppression exigent un compte client.
+
+### `POST /atelier/projects/save`
+
+Corps JSON avec `project` (UUID), `expected_revision` et `snapshot` (état du projet).
+Utiliser `expected_revision: -1` pour la création. Pour une mise à jour, transmettre la
+dernière révision lue. La réponse contient le projet sauvegardé avec sa nouvelle révision.
+Une révision périmée renvoie 409. Recharger le projet avant de réessayer.
+
+### `POST /atelier/account/delete`
+
+Le corps JSON contient `password` et `confirm: true`. FastAPI revalide le mot de passe
+auprès de Supabase Auth et supprime le compte identifié par le jeton. En cas de succès,
+l’API répond `{"deleted": true}`. La suppression est définitive. Une confirmation absente
+ou invalide renvoie 422, un mot de passe incorrect renvoie 403 et un secret serveur manquant
+rend le service indisponible (503). Les comptes avec MFA vérifié passent par l’assistance.
 
 ### `POST /atelier/chat`
 
@@ -300,7 +387,6 @@ commande `ollama pull` à lancer.
   Ils restent modifiables dans `data/display_names.json`.
 - Le référentiel d'ingrédients n'indique pas le niveau (tête, cœur, fond). Si une composition n'avait pas de notes,
   sa pyramide resterait vide plutôt que d'être inventée (ce cas n'existe pas dans les données actuelles).
-- Pas d'authentification : l'API est faite pour tourner sur le poste de démonstration.
 
 ## Branchement du site
 
