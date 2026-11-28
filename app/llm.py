@@ -20,7 +20,8 @@ from .vocab import strip_accents
 log = logging.getLogger("atelier.llm")
 
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen2.5:3b")
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "20"))
+# no GPU on the demo machine: qwen2.5:3b can need 20-40 s for a long message
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "45"))
 # a whole document gives a longer answer than a chat message
 LLM_IMPORT_TIMEOUT = float(os.getenv("LLM_IMPORT_TIMEOUT", "60"))
 MAX_INPUT_CHARS = 6000
@@ -162,11 +163,6 @@ def validate(raw: dict, text: str, extra_notes: list[str] | None = None) -> dict
     return out
 
 
-class Unavailable(RuntimeError):
-    def __init__(self):
-        super().__init__("Le modèle Ollama n’a pas pu analyser cette demande. Réessayez.")
-
-
 def extract(text: str, extra_notes: list[str] | None = None, timeout: float | None = None) -> dict | None:
     """Validated extraction, or None if the LLM could not be used (caller falls back)."""
     if not text or not text.strip():
@@ -190,7 +186,7 @@ def extract(text: str, extra_notes: list[str] | None = None, timeout: float | No
     except Exception as e:  # noqa: BLE001 — Ollama down, timeout, invalid JSON…
         LAST_PATH.update(path="keywords", reason=f"{type(e).__name__}: {e}"[:200],
                          seconds=round(time.perf_counter() - start, 2))
-        log.warning("LLM unavailable (%s)", type(e).__name__)
+        log.warning("LLM unavailable (%s) -> keyword fallback", type(e).__name__)
         return None
     out = validate(raw, text, extra_notes)
     LAST_PATH.update(path="llm", reason=None, seconds=round(time.perf_counter() - start, 2))

@@ -74,9 +74,15 @@ le jeton de l’utilisateur pour appliquer les politiques RLS. Ollama traite le 
 
 Le LLM n'écrit jamais de message au client. Il n'invente ni assemblage, ni note, ni prix, ni délai, ni promesse.
 
-Quand Ollama ne peut pas analyser un tour de conversation, l’API renvoie un statut 503 avec
-le code `ollama_unavailable`. Le site peut alors simuler la conversation. Le choix explicite
-`USE_LLM=0` utilise les mots-clés côté API. Le démarrage ne télécharge aucun modèle.
+Le LLM est un complément, pas un point de blocage. Quand Ollama ne répond pas à temps
+(`LLM_TIMEOUT`), est arrêté ou renvoie un JSON invalide, l’API analyse le texte avec les
+**mots-clés** (les mêmes règles que le site) et la conversation continue normalement :
+le log indique `Detection path: keywords` avec la raison. Une réponse courte (3 mots ou moins)
+déjà reconnue par les mots-clés pour l’étape en cours (« Floral », « Modérée », « Europe »)
+n’appelle pas le LLM. L’import de brief suit la même règle : sans réponse du LLM, les champs
+sont lus par mots-clés et ceux qui manquent restent « À compléter ». Le seul 503 de la
+conversation est le catalogue de compositions indisponible. `USE_LLM=0` utilise uniquement
+les mots-clés. Le démarrage ne télécharge aucun modèle.
 
 ### Changer de modèle
 
@@ -92,8 +98,8 @@ $env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app
 |---|---|---|
 | `CHAT_MODEL` | `qwen2.5:3b` | Modèle d'extraction |
 | `EMBED_MODEL` | `bge-m3` | Modèle d'embeddings |
-| `LLM_TIMEOUT` | `20` | Délai maximum (s) pour un message ; au-delà, Ollama est signalé indisponible |
-| `LLM_IMPORT_TIMEOUT` | `60` | Délai maximum (s) pour lire un document entier |
+| `LLM_TIMEOUT` | `45` | Délai maximum (s) pour un message ; au-delà, l’analyse se fait par mots-clés |
+| `LLM_IMPORT_TIMEOUT` | `60` | Délai maximum (s) pour lire un document entier ; au-delà, analyse par mots-clés |
 | `MATCH_THRESHOLD` | `0.80` | Score minimum pour l'étiquette « Très proche de votre brief » |
 | `NO_MATCH_THRESHOLD` | `0.55` | En dessous : « aucun assemblage ne correspond » → expert |
 | `STRICT_CONSTRAINTS` | `0` | `1` = ne jamais proposer une composition dont les exigences sont inconnues |
@@ -175,7 +181,7 @@ Pour une nouvelle composition sans nom, lancer le script :
 
 | Route | Rôle |
 |---|---|
-| `GET /health` | État de l'API, d'Ollama, des modèles installés, nombre de compositions gardées / exclues |
+| `GET /health` | État de l'API, d'Ollama, des modèles installés, nombre de compositions gardées / exclues, dernière analyse (`last_extraction` : `llm` ou `keywords` et la raison) |
 | `POST /atelier/chat` | Un tour de conversation (contrat de `getAssistantTurn`) |
 | `POST /atelier/brief/import` | Lecture d'un brief `.pdf`, `.docx` ou `.txt` (contrat de `analyzeBrief`) |
 | `POST /atelier/summary` | Résumé du brief : `{ fields, voice: "client" \| "sales" }` → `{ summary }` |
@@ -279,7 +285,8 @@ Envoi d'un fichier (champ `file`, en `multipart`). Réponse identique à `analyz
 
 Dans les tests, le LLM est simulé et les embeddings sont lexicaux et déterministes : aucun appel à Ollama.
 Ils couvrent un test par type de tour du site, la recherche (filtres, refus, « liked », aucun résultat,
-3 maximum) et l'import (`.txt`, `.docx`, `.pdf` générés, et les cas d'erreur).
+3 maximum), l'import (`.txt`, `.docx`, `.pdf` générés, et les cas d'erreur) et le repli par mots-clés
+quand le LLM ne répond pas.
 Sans les fichiers de données (clone neuf), les tests qui en dépendent sont **ignorés** (`skipped`) avec la raison.
 
 ```powershell
@@ -309,7 +316,7 @@ Il appelle `GET /health` pour afficher l’état du service. Les routes de conve
 exigent un jeton Supabase. Les projets visibles par la conversation sont chargés par le backend
 via PostgREST selon le compte authentifié.
 
-Si la conversation ne peut pas joindre l’API ou qu’Ollama renvoie le code d’indisponibilité prévu,
+Si la conversation ne peut pas joindre l’API (une lenteur d’Ollama ne provoque plus d’erreur : voir plus haut),
 le site vérifie la session Supabase avant de passer en simulation. Chaque tour simulé est identifié
 et reste en mémoire dans le navigateur. Les erreurs d’authentification, de droits et de stockage
 restent visibles. L’import de fichiers reste traité par l’API.

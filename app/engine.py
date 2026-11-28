@@ -2,7 +2,8 @@
 
 Same steps, same French messages, same chips and same field names. Only two
 things change compared with the site:
-  (a) validated LLM extraction combined with explicit keyword rules;
+  (a) validated LLM extraction combined with explicit keyword rules, with the
+      keyword rules alone when the LLM is slow or unavailable;
   (b) fixed blend sets -> retrieval in the composition bank (app/retrieval.py).
 Stateless: the site sends projectState + context on every call.
 """
@@ -106,23 +107,59 @@ def keyword_detect(text: str) -> dict:
     return d
 
 
+# Field(s) of the keyword detection that answer each conversation step.
+STEP_FIELDS = {
+    "product": ("product",),
+    "ambiance": ("ambiance",),
+    "constraints": ("constraints", "no_constraint"),
+    "intensity": ("intensity",),
+    "business": ("market", "volume", "launch"),
+}
+FAST_PATH_MAX_WORDS = 3
+
+
+def keyword_answers_step(kw: dict, text: str, step: str | None) -> bool:
+    """True when a short answer is already understood by the keywords for the step asked."""
+    if not step or step not in STEP_FIELDS or len(text.split()) > FAST_PATH_MAX_WORDS:
+        return False
+    return any(kw.get(field) for field in STEP_FIELDS[step])
+
+
 class Detector:
-    """Runs the detection once per text (one LLM call at most per turn)."""
+    """Runs the detection once per text (one LLM call at most per turn).
+
+    The LLM is only a refinement: if it is disabled, too slow, unreachable or returns
+    invalid JSON, the keyword rules answer alone and the turn continues normally.
+    """
 
     def __init__(self, use_llm: bool = True):
         self.use_llm = use_llm
         self._cache: dict[str, dict] = {}
         self.path = None
 
-    def __call__(self, text: str) -> dict:
+    def __call__(self, text: str, step: str | None = None) -> dict:
         if text in self._cache:
             return self._cache[text]
         kw = keyword_detect(text)
-        ex = llm.extract(text) if (self.use_llm and text and text.strip()) else None
-        if self.use_llm and text.strip() and ex is None:
-            raise llm.Unavailable()
+        kw["no_constraint"] = bool(text and vocab.NO_CONSTRAINT.search(text))
+        ex, failed = None, False
+        if not self.use_llm or not (text and text.strip()):
+            reason = "LLM disabled" if text and text.strip() else "empty text"
+        elif keyword_answers_step(kw, text, step):
+            reason = f"fast path: short answer recognised at step {step}"
+        else:
+            ex = llm.extract(text)
+            failed = ex is None
+            reason = f"LLM failed ({llm.LAST_PATH.get('reason') or 'no answer'})" if failed else None
         self.path = "llm" if ex is not None else "keywords"
-        log.info("Detection path: %s", self.path)
+        if failed:
+            llm.LAST_PATH.update(path="keywords", reason=reason)
+            log.warning("Detection path: keywords (%s)", reason)
+        elif ex is None:
+            llm.LAST_PATH.update(path="keywords", reason=reason, seconds=None)
+            log.info("Detection path: keywords (%s)", reason)
+        else:
+            log.info("Detection path: llm")
         d = dict(kw)
         if ex:
             for key in ("product", "target", "market", "volume", "launch"):
@@ -138,7 +175,6 @@ class Detector:
             # an explicit keyword for expert/sample wins (same as the site); else the LLM intent
             if not kw["intent"] and ex.get("intent"):
                 d["intent"] = ex["intent"]
-        d["no_constraint"] = bool(text and vocab.NO_CONSTRAINT.search(text))
         self._cache[text] = d
         return d
 
@@ -183,7 +219,7 @@ class _Turn:
     def read(self, step: str, inp: dict, s: dict) -> dict:
         text = (inp.get("text") or "") if inp.get("type") == "text" else ""
         picked = list(inp.get("values") or []) if inp.get("type") == "chips" else []
-        det = self.detect(text) if text else None
+        det = self.detect(text, step=step) if text else None
         u: dict = {}
         if step == "product":
             u["product"] = (vocab.PRODUCT_CHIPS.get(picked[0], picked[0]) if picked
