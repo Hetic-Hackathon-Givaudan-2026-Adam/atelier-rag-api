@@ -162,6 +162,11 @@ def validate(raw: dict, text: str, extra_notes: list[str] | None = None) -> dict
     return out
 
 
+class Unavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("Le modèle Ollama n’a pas pu analyser cette demande. Réessayez.")
+
+
 def extract(text: str, extra_notes: list[str] | None = None, timeout: float | None = None) -> dict | None:
     """Validated extraction, or None if the LLM could not be used (caller falls back)."""
     if not text or not text.strip():
@@ -185,9 +190,9 @@ def extract(text: str, extra_notes: list[str] | None = None, timeout: float | No
     except Exception as e:  # noqa: BLE001 — Ollama down, timeout, invalid JSON…
         LAST_PATH.update(path="keywords", reason=f"{type(e).__name__}: {e}"[:200],
                          seconds=round(time.perf_counter() - start, 2))
-        log.warning("LLM unavailable (%s) -> keyword fallback", LAST_PATH["reason"])
+        log.warning("LLM unavailable (%s)", type(e).__name__)
         return None
     out = validate(raw, text, extra_notes)
     LAST_PATH.update(path="llm", reason=None, seconds=round(time.perf_counter() - start, 2))
-    log.info("LLM extraction (%s, %.2fs): %s", CHAT_MODEL, LAST_PATH["seconds"], out)
+    log.info("LLM extraction (%s, %.2fs)", CHAT_MODEL, LAST_PATH["seconds"])
     return out

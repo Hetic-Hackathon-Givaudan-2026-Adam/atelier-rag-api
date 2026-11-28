@@ -45,8 +45,8 @@ def make_docx(text: str) -> bytes:
     return buf.getvalue()
 
 
-def upload(client, name, data, mime="application/octet-stream"):
-    return client.post("/atelier/brief/import", files={"file": (name, data, mime)})
+def upload(brief_client, name, data, mime="application/octet-stream"):
+    return brief_client.post("/atelier/brief/import", files={"file": (name, data, mime)})
 
 
 def check_demo_fields(j):
@@ -61,36 +61,36 @@ def check_demo_fields(j):
     assert set(j["found"]) | set(j["missing"]) == set(f)
 
 
-def test_txt(client):
-    j = upload(client, "brief.txt", TEXT.encode("utf-8"), "text/plain").json()
+def test_txt(brief_client):
+    j = upload(brief_client, "brief.txt", TEXT.encode("utf-8"), "text/plain").json()
     check_demo_fields(j)
     assert j["fileName"] == "brief.txt" and j["missing"] == []
     assert j["summary"].startswith("Un gel douche pour sportifs, vendu en Europe. Vous recherchez une fragrance")
 
 
-def test_txt_latin1(client):
-    j = upload(client, "brief.txt", TEXT.encode("latin-1"), "text/plain").json()
+def test_txt_latin1(brief_client):
+    j = upload(brief_client, "brief.txt", TEXT.encode("latin-1"), "text/plain").json()
     check_demo_fields(j)
 
 
-def test_docx(client):
-    r = upload(client, "Brief.docx", make_docx(TEXT))
+def test_docx(brief_client):
+    r = upload(brief_client, "Brief.docx", make_docx(TEXT))
     assert r.status_code == 200, r.text
     check_demo_fields(r.json())
 
 
-def test_pdf(client):
+def test_pdf(brief_client):
     ascii_text = ("Brief Aqua Sport: gel douche pour les sportifs, vendu en Europe. Fragrance fraiche et tonique, "
                   "bergamote et menthe. Formule vegan. Volume 12 tonnes, lancement dans 4 mois.")
-    r = upload(client, "Brief.pdf", make_pdf(ascii_text), "application/pdf")
+    r = upload(brief_client, "Brief.pdf", make_pdf(ascii_text), "application/pdf")
     assert r.status_code == 200, r.text
     f = r.json()["fields"]
     assert f["product"] == "Gel douche" and f["volume"] == "Plus de 10 t" and f["launch"] == "Moins de 6 mois"
     assert f["constraints"] == ["Vegan"]
 
 
-def test_missing_fields_and_notes_from_ambiance(client):
-    j = upload(client, "court.txt", "Une bougie douce et chaleureuse pour l'hiver.".encode()).json()
+def test_missing_fields_and_notes_from_ambiance(brief_client):
+    j = upload(brief_client, "court.txt", "Une bougie douce et chaleureuse pour l'hiver.".encode()).json()
     f = j["fields"]
     assert f["product"] == "Bougie" and f["market"] is None and f["volume"] is None
     assert f["notes"]  # derived from the ambiance like the site
@@ -98,41 +98,41 @@ def test_missing_fields_and_notes_from_ambiance(client):
     assert j["projectName"] == "Bougie Douceur"
 
 
-def test_llm_project_name_mocked(client, fake_llm):
+def test_llm_project_name_mocked(brief_client, fake_llm):
     fake_llm({TEXT: {"project_name": "Aqua Sport", "product": "Gel douche"}})
-    j = upload(client, "brief.txt", TEXT.encode()).json()
+    j = upload(brief_client, "brief.txt", TEXT.encode()).json()
     assert j["projectName"] == "Aqua Sport"
 
 
 @pytest.mark.parametrize("name", ["ancien.doc", "image.png", "sans_extension"])
-def test_unsupported_format(client, name):
-    r = upload(client, name, b"abc")
+def test_unsupported_format(brief_client, name):
+    r = upload(brief_client, name, b"abc")
     assert r.status_code == 415
     assert r.json()["detail"] == "Ce format n'est pas pris en charge. Déposez un PDF, un fichier Word (.docx) ou un texte."
 
 
-def test_too_big(client):
-    r = upload(client, "gros.txt", b"a" * (10 * 1024 * 1024 + 1))
+def test_too_big(brief_client):
+    r = upload(brief_client, "gros.txt", b"a" * (10 * 1024 * 1024 + 1))
     assert r.status_code == 413 and r.json()["detail"] == "Ce fichier dépasse 10 Mo."
 
 
-def test_empty_file(client):
-    r = upload(client, "vide.txt", b"")
+def test_empty_file(brief_client):
+    r = upload(brief_client, "vide.txt", b"")
     assert r.status_code == 422 and r.json()["detail"] == "Ce fichier est vide."
 
 
-def test_pdf_without_text(client):
-    r = upload(client, "scan.pdf", make_pdf(" "))
+def test_pdf_without_text(brief_client):
+    r = upload(brief_client, "scan.pdf", make_pdf(" "))
     assert r.status_code == 422
     assert r.json()["detail"] == "Nous n'avons pas pu lire de texte dans ce document. S'agit-il d'un scan ?"
 
 
-def test_summary_route_voices(client):
+def test_summary_route_voices(brief_client):
     fields = {"product": "Gel douche", "target": "Sportifs", "ambiance": ["Énergie", "Fraîcheur"],
               "notes": ["Agrumes", "Menthe", "Notes vertes"], "constraints": ["Naturel", "Vegan"], "market": "Europe"}
     client_text = ("Un gel douche pour sportifs, vendu en Europe. Vous recherchez une fragrance énergisante et "
                    "fraîche, autour des agrumes et de la menthe, avec une formule naturelle et vegan.")
     assert summary.build_brief_summary(fields) == client_text
-    r = client.post("/atelier/summary", json={"fields": fields, "voice": "sales"})
+    r = brief_client.post("/atelier/summary", json={"fields": fields, "voice": "sales"})
     assert r.json()["summary"] == client_text.replace("Vous recherchez", "Le client recherche")
     assert summary.build_brief_summary({"product": "Bougie", "market": "Monde"}) == "Une bougie, vendue dans le monde entier."
