@@ -57,7 +57,7 @@ def test_account_deletion_requires_confirmation_and_server_key(monkeypatch):
         assert "indisponible" in unavailable.json()["detail"]
 
 
-def test_chat_distinguishes_ollama_unavailability_from_supabase_failure(monkeypatch):
+def test_chat_survives_ollama_failure_but_not_supabase_failure(monkeypatch):
     def client_profile(url, headers, params):
         if url.endswith("/user"):
             return httpx.Response(200, json={"id": "test-client"})
@@ -71,10 +71,10 @@ def test_chat_distinguishes_ollama_unavailability_from_supabase_failure(monkeypa
     monkeypatch.setattr(main.services, "use_llm", True)
     with client:
         headers = {"Authorization": "Bearer client"}
-        payload = {"projectState": {"step": "product"}, "userInput": {"type": "text", "text": "Gel douche"}}
+        payload = {"projectState": {"step": "product"}, "userInput": {"type": "text", "text": "Un gel douche pour nos clients sportifs"}}
         response = client.post("/atelier/chat", headers=headers, json=payload)
-        assert response.status_code == 503
-        assert response.json()["detail"]["code"] == "ollama_unavailable"
+        assert response.status_code == 200  # the LLM failed: keyword detection answers
+        assert response.json()["projectUpdates"]["product"] == "Gel douche"
 
         monkeypatch.setattr(auth.http, "get", lambda *args, **kwargs: httpx.Response(503))
         response = client.post("/atelier/chat", headers=headers, json=payload)

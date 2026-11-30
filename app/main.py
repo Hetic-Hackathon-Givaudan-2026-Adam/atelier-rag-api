@@ -117,6 +117,7 @@ def health():
         "search": bank.embedder_name if bank else None,
         "compositions": {"kept": len(bank.compositions) if bank else 0, "excluded": len(bank.excluded) if bank else 0},
         "catalog_available": bool(bank and bank.compositions),
+        "last_extraction": dict(llm.LAST_PATH),
     }
 
 
@@ -149,8 +150,6 @@ def chat(req: ChatRequest, user: Annotated[Identity, Depends(require_client)]):
         state["existingClient"] = any(row.get("status") not in ("draft", None) for row in records)
     try:
         return services.engine.turn(state, user_input, context)
-    except llm.Unavailable as error:
-        raise HTTPException(503, {"code": "ollama_unavailable", "message": str(error)}) from error
     except retrieval.CatalogUnavailable as error:
         raise HTTPException(503, str(error)) from error
 
@@ -180,8 +179,6 @@ async def import_brief(user: Annotated[Identity, Depends(require_client)], file:
     data = await file.read(brief_import.MAX_BYTES + 1)
     try:
         return await run_in_threadpool(brief_import.analyze, name, data, services.use_llm)
-    except llm.Unavailable as error:
-        raise HTTPException(503, str(error)) from error
     except brief_import.ImportError_ as e:
         raise HTTPException(e.status, e.message) from None
     finally:
