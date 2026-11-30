@@ -1,4 +1,5 @@
 """One test per turn type of getAssistantTurn() (js/assistant.js): keys and values."""
+from app import vocab
 from conftest import chat
 
 ASK_KEYS = {"message", "chips", "multiple", "groups", "placeholder", "step", "projectUpdates"}
@@ -32,7 +33,7 @@ PROJECTS = [
 
 
 def assert_blends(blends):
-    assert len(blends) <= 3
+    assert len(blends) <= vocab.BLENDS_SHOWN
     for b in blends:
         assert BLEND_REQUIRED <= set(b) <= BLEND_ALLOWED, b
 
@@ -106,11 +107,12 @@ def test_business_text_and_reveal(client):
     t = chat(client, state, {"type": "text", "text": "Europe, environ 5 tonnes, lancement dans 9 mois."})
     assert set(t) == ASK_KEYS | {"blends"}
     assert t["step"] == "reveal"
-    assert t["message"] == "Merci. Voici trois assemblages sélectionnés pour votre projet."
+    assert t["message"] == "Voici l'assemblage qui correspond le mieux à votre projet."  # LLM off: fixed message
     u = t["projectUpdates"]
     assert (u["market"], u["volume"], u["launch"], u["potential"]) == ("Europe", "1 à 10 t", "6 à 12 mois", "élevé")
     assert "élevé" not in t["message"]  # the potential is never shown
-    assert len(t["blends"]) == 3 and u["blends"] == t["blends"]
+    assert len(t["blends"]) == vocab.BLENDS_SHOWN == 1 and u["blends"] == t["blends"]
+    assert u["proposedBlends"] == t["blends"]  # memory of the proposals, kept by the site
     assert_blends(t["blends"])
     assert t["blends"][0]["match"] == "Très proche de votre brief"
 
@@ -123,14 +125,17 @@ def test_business_groups_potential(client):
 
 
 def test_reveal_sample_by_text(client):
-    state = {**DEMO, "step": "reveal"}
-    blends = chat(client, {**DEMO, "step": "business"},
-                  {"type": "groups", "values": {"market": "Europe"}})["blends"]
-    state["blends"] = blends
-    t = chat(client, state, {"type": "text", "text": f"Je voudrais essayer {blends[1]['name']}"})
+    first = chat(client, {**DEMO, "step": "business"}, {"type": "groups", "values": {"market": "Europe"}})
+    state = {**DEMO, "step": "reveal", **first["projectUpdates"]}
+    second = chat(client, state, {"type": "text", "text": "Vous avez autre chose ?"})
+    state.update(second["projectUpdates"])
+    # the card on screen is the second proposal; the client names the FIRST one, still in the chat
+    old = first["blends"][0]
+    assert state["blends"] != [old] and old in state["proposedBlends"]
+    t = chat(client, state, {"type": "text", "text": f"Je voudrais essayer {old['name']}"})
     assert set(t) == {"message", "step", "projectUpdates", "action"}
-    assert t["action"] == {"type": "sample", "blendId": blends[1]["id"]}
-    assert t["message"] == f"Très bien. Voici le récapitulatif pour {blends[1]['name']}."
+    assert t["action"] == {"type": "sample", "blendId": old["id"]}
+    assert t["message"] == f"Très bien. Voici le récapitulatif pour {old['name']}."
 
 
 def test_reveal_expert_by_text(client):
@@ -150,7 +155,7 @@ def test_reveal_free_text_edit(client):
 
 def test_reveal_help(client):
     t = chat(client, {**DEMO, "step": "reveal"}, {"type": "text", "text": "Merci beaucoup"})
-    assert t == {"message": "Vous pouvez demander un échantillon de l'un de ces assemblages, ou échanger avec un expert.",
+    assert t == {"message": "Vous pouvez demander un échantillon, me demander une autre proposition, ou échanger avec un expert.",
                  "step": "reveal", "projectUpdates": {}}
 
 

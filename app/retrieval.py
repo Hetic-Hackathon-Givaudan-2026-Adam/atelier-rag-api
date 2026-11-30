@@ -378,7 +378,7 @@ class Bank:
         out.sort(key=lambda x: x[1], reverse=True)
         return out
 
-    def search(self, brief: dict, rejected=(), liked: dict | None = None, k: int = 3,
+    def search(self, brief: dict, rejected=(), liked: dict | None = None, k: int = vocab.BLENDS_SHOWN,
                exclude_ids=()) -> SearchResult:
         if not self.compositions:
             raise CatalogUnavailable("Le catalogue de compositions Givaudan est indisponible.")

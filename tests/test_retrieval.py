@@ -1,7 +1,7 @@
 """Retrieval: filters, rejected / liked blends, no-match path, data normalisation."""
 import pytest
 
-from app import retrieval
+from app import retrieval, vocab
 
 BRIEFS = [
     {"product": "Gel douche", "ambiance": ["Énergie", "Fraîcheur"], "notes": ["Agrumes"], "constraints": ["Vegan"]},
@@ -35,10 +35,10 @@ def test_normalised_blend_shape(bank):
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
-def test_only_proposable_and_max_three(bank, brief):
+def test_only_proposable_and_max_shown(bank, brief):
     excluded = {e["name"] for e in bank.excluded}
     r = bank.search(brief)
-    assert len(r.blends) <= 3
+    assert len(r.blends) <= vocab.BLENDS_SHOWN
     assert not {b["name"] for b in r.blends} & excluded
 
 
@@ -65,14 +65,14 @@ def test_rejected_never_returned(bank):
 
 
 def test_liked_label(bank):
-    name = bank.search(BRIEFS[1]).blends[1]["name"]
-    blends = bank.search(BRIEFS[1], liked={name: "Parfum Rose 2025"}).blends
+    name = bank.search(BRIEFS[1], k=2).blends[1]["name"]
+    blends = bank.search(BRIEFS[1], liked={name: "Parfum Rose 2025"}, k=2).blends
     assert blends[1]["liked"] == "Parfum Rose 2025"
     assert "liked" not in blends[0]
 
 
 def test_match_label_only_first_and_above_threshold(bank, monkeypatch):
-    blends = bank.search(BRIEFS[1]).blends
+    blends = bank.search(BRIEFS[1], k=2).blends
     assert blends[0]["match"] == "Très proche de votre brief"
     assert all("match" not in b for b in blends[1:])
     monkeypatch.setattr(retrieval, "MATCH_THRESHOLD", 99.0)
@@ -117,7 +117,7 @@ def test_to_confirm_never_first(bank, monkeypatch):
     brief = {"product": "Gel douche", "ambiance": ["Fraîcheur"], "constraints": ["Vegan"]}
     # make every unknown composition score higher than the confirmed ones
     monkeypatch.setattr(retrieval, "UNKNOWN_CONSTRAINTS_PENALTY", -5.0)
-    r = bank.search(brief)
+    r = bank.search(brief, k=3)
     assert "toConfirm" not in r.blends[0] and bank.find(r.blends[0]["id"]).constraints_known
     assert any("toConfirm" in b for b in r.blends[1:])
 

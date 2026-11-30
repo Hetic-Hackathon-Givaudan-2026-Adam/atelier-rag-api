@@ -69,12 +69,25 @@ STEPS: dict[str, dict] = {
         "placeholder": "Ex. : Europe, environ 5 tonnes, lancement dans 9 mois.",
     },
     "reveal": {
-        "message": lambda s: "Merci. Voici trois assemblages sélectionnés pour votre projet.",
-        "placeholder": "Une question sur ces assemblages ?",
+        # fixed message (plan B) when the LLM explanation is unavailable or refused
+        "message": lambda s: "Voici l'assemblage qui correspond le mieux à votre projet.",
+        "placeholder": "Une question ? Ou une autre proposition ?",
     },
 }
 
 ORDER = ["product", "ambiance", "constraints", "intensity", "business", "reveal"]
+
+# One proposal at a time, like an advisor: ONE card per reveal (the best match), then the client
+# can ask for another one in free text ("vous avez autre chose ?"), up to MAX_PROPOSALS, then an
+# expert. On a PC without a GPU, qwen2.5:3b explains one blend well, not two at once.
+BLENDS_SHOWN = 1
+MAX_PROPOSALS = 3
+
+# Intros of the explained proposal (written by the code; the LLM only writes the sentence after).
+# Plan B: the same sentence, ending with a period, without generated text.
+REVEAL_INTRO = "Voici l'assemblage qui correspond le mieux à votre projet :"
+ANOTHER_INTRO = "Une autre proposition pour votre projet serait :"
+ANOTHER_FIXED = "Voici une autre proposition pour votre projet."
 
 # defaults used when a free-text answer gives no usable keyword (same as the site)
 DEFAULTS = {
@@ -225,7 +238,17 @@ EDIT = {
 # after the reveal: free text asking for an expert / a sample (same as the site)
 EXPERT_WORDS = _rx(r"expert|conseill|parfumeur|humain|parler|appel")
 SAMPLE_WORDS = _rx(r"[ée]chantillon|command|tester|essayer|recevoir")
+EXPLICIT_SAMPLE_WORDS = _rx(r"[ée]chantillon|command")  # wins over a request for another blend
 SAME_AMBIANCE_WORDS = _rx(r"m[êe]me|garde|pareil|identique")
+# after the reveal: free text asking for ANOTHER proposal. Checked on the text without accents /
+# capitals. « un autre produit / projet » is NOT a request for another blend.
+ANOTHER_WORDS = re.compile(
+    r"\b(une|un) autre\b(?! (produit|projet|parfum d.ambiance|question))"
+    r"|\bautre(s)? (chose|proposition|assemblage|composition|option|suggestion|idee)"
+    r"|\bpas (celle|celui)[ -]ci\b|\bpas (celle|celui)[ -]la\b"
+    r"|\bne me (plait|convient|parle) pas\b|\bme plait pas\b|\bpas convaincu"
+    r"|\b(la |une )?suivante?\b|\bencore une\b|\bautre que\b"
+    r"|\bvous avez (autre|d.autres?)\b|\bd.autres? (propositions?|assemblages?|compositions?|idees?)\b")
 
 # ----------------------------------------------------------------------------
 # Internal lead score, for the sales team only — never displayed to the client
@@ -246,7 +269,11 @@ def potential_of(s: dict) -> str:
 
 MESSAGES = {
     "sampleConfirmed": "C'est noté. Votre échantillon est en préparation.",
-    "revealHelp": "Vous pouvez demander un échantillon de l'un de ces assemblages, ou échanger avec un expert.",
+    "revealHelp": ("Vous pouvez demander un échantillon, me demander une autre proposition, "
+                   "ou échanger avec un expert."),
+    # after MAX_PROPOSALS proposals, or when no other blend passes the filters (same path as noMatch)
+    "expertAfterProposals": ("Je vous propose d'échanger avec l'un de nos experts, qui pourra créer avec vous "
+                             "un assemblage sur mesure à partir de votre brief."),
     "done": "Votre projet est enregistré. Vous le retrouverez dans Mes projets.",
     "noMatch": ("Aucun assemblage de notre banque ne correspond assez à votre brief. Je vous propose de le "
                 "transmettre à un expert, qui reviendra vers vous sous 48 h."),
@@ -284,7 +311,7 @@ MARKETS = list(STEPS["business"]["groups"][0]["chips"])
 VOLUMES = list(STEPS["business"]["groups"][1]["chips"])
 LAUNCHES = list(STEPS["business"]["groups"][2]["chips"])
 KNOWN_NOTES = _unique([v for _, v in KEYWORDS["notes"]] + [n for ns in AMBIANCE_NOTES.values() for n in ns])
-INTENTS = ["sample", "expert", "edit", "question"]
+INTENTS = ["sample", "expert", "edit", "question", "another"]
 
 FIELD_KEYS = ["product", "target", "ambiance", "notes", "constraints", "intensity", "market", "volume", "launch"]
 
@@ -332,6 +359,50 @@ NOTE_SYNONYMS = {
     "Benjoin": ["benjoin"],
     "Fève tonka": ["tonka", "coumarine"],
 }
+
+# ----------------------------------------------------------------------------
+# Explanation check: an ambiance of the brief may be given to a blend only if its family or
+# notes support it (llm.misleading_ambiance). Regexes on text without accents / capitals;
+# each word must START a word of the text (« frais » ≠ « fraise », « bois » = « boisé »).
+# ----------------------------------------------------------------------------
+# words of the sentence that claim the ambiance
+AMBIANCE_TEXT_WORDS = {
+    "Fraîcheur": r"frais\b|fraiche|fraicheur|rafraich",
+    "Douceur": r"doux\b|douce\b|douces\b|douceur|adouci",
+    "Floral": r"floral|fleuri",
+    "Boisé": r"boise",
+    "Épicé": r"epice",
+    "Gourmand": r"gourmand",
+    "Ambré": r"ambre\b|ambree|ambres\b",
+    "Sensualité": r"sensuel|sensualite",
+    "Énergie": r"energi|tonique|tonifi|dynami|vitalite|vivifi",
+    "Évasion": r"evasion|exotique|depays",
+}
+# words of the blend's family / notes that support the ambiance
+AMBIANCE_EVIDENCE = {
+    "Fraîcheur": r"frais\b|fraich|hesperid|marin|propre|agrume|citron|bergamote|mandarine|pamplemousse|orange\b|"
+                 r"yuzu|lime\b|menthe|eucalyptus|concombre|vert|galbanum|aldehyd|ozon|aquati",
+    "Douceur": r"doux|douce|poudr|musc|vanill|lacte|tonka|coumarine|coton|cremeu|iris|heliotrope|amande",
+    "Floral": r"floral|fleur|rose|jasmin|iris|violette|pivoine|muguet|neroli|tiare|ylang|tubereuse|"
+              r"lilas|geranium|lavande|heliotrope|osmanthus|freesia|gardenia|magnolia|mimosa|frangipan",
+    "Boisé": r"bois|cedre|santal|vetiver|patchouli|gaiac|oud\b|cypres|mousse|pin\b",
+    "Épicé": r"epic|poivre|cannelle|cardamome|girofle|gingembre|muscade|safran|badiane|cumin",
+    "Gourmand": r"gourmand|vanill|caramel|pralin|tonka|coumarine|chocolat|cacao|lacte|miel\b|cafe\b|amand|coco|"
+                r"torref|rhum",
+    "Ambré": r"ambr|benjoin|labdanum|resin|encens|myrrhe|oriental|elemi|oliban",
+    "Sensualité": r"musc|ambr|santal|vanill|oud\b|cuir|jasmin|tubereuse|ylang|oriental|patchouli",
+    "Énergie": r"energi|agrume|citron|bergamote|pamplemousse|mandarine|orange\b|menthe|gingembre|hesperid|yuzu|lime\b",
+    "Évasion": r"exotique|tropical|mangue|ananas|coco|passion|tiare|marin|monoi|frangipan",
+}
+# compound notes where a word does NOT mean that note (« poivre rose » is a spice, not a rose)
+NOTE_COMPOUNDS = {"poivre rose": "poivre", "baies roses": "baies", "feuille de violette": "feuille",
+                  "feuilles de violette": "feuilles"}
+# words of a note too vague to count as « citing a note » (« une touche boisée » ≠ « bois de cèdre »)
+GENERIC_NOTE_WORDS = {"notes", "note", "accord", "bois", "fleur", "fleurs", "feuille", "feuilles", "douce", "douces",
+                      "doux", "blanc", "blancs", "blanche", "blanches", "clair", "clairs", "claire", "claires",
+                      "leger", "legers", "legere", "legeres", "vert", "verte", "vertes", "verts", "fruitee",
+                      "fruitees", "florale", "florales", "fraiche", "fraiches", "sucree", "sucrees", "seche",
+                      "seches", "epices", "chaude", "chaudes", "grillees"}
 
 INTENSITY_DATA = {"subtile": "Subtile", "modérée": "Modérée", "moderee": "Modérée", "intense": "Intense"}
 

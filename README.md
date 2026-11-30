@@ -6,8 +6,8 @@
 ## En bref
 
 - **But** : comprendre le brief d'un client (conversation ou document importé) et lui proposer
-  **3 assemblages** tirés de la banque de créations invendues de Givaudan, ou transmettre son brief à un expert.
-- **Stack** : Python, **FastAPI**, **Ollama en local** avec `bge-m3` (recherche) et `qwen2.5:3b` (extraction).
+  **un assemblage à la fois** (3 au plus) tiré de la banque de créations invendues de Givaudan, ou transmettre son brief à un expert.
+- **Stack** : Python, **FastAPI**, **Ollama en local** avec `bge-m3` (recherche) et `qwen2.5:3b` (extraction et explication des assemblages).
 - **Données** : l’IA tourne en local. Supabase Auth vérifie les sessions et PostgreSQL conserve les données métier.
 - **Documentation interactive (Swagger)** : http://127.0.0.1:8001/docs une fois l'API lancée.
 
@@ -55,7 +55,8 @@ API qui donne son « intelligence » au site **Givaudan Atelier**
 ([atelier-site](https://github.com/Hetic-Hackathon-Givaudan-2026-Adam/atelier-site)).
 
 - Elle **comprend le besoin du client** (conversation « Créer un projet » ou brief importé).
-- Elle **propose 3 assemblages** tirés de la banque de créations invendues de Givaudan.
+- Elle **propose un assemblage à la fois**, comme un conseiller : la meilleure correspondance, puis une autre
+  si le client la demande (au plus 3), tirées de la banque de créations invendues de Givaudan.
 - Le client demande ensuite un échantillon ou un échange avec un expert.
 - Si rien ne correspond, elle **propose de transmettre le brief à un expert**. Un score de potentiel
   interne est calculé pour l'équipe commerciale : il n'est **jamais montré au client**.
@@ -68,11 +69,92 @@ le jeton de l’utilisateur pour appliquer les politiques RLS. Ollama traite le 
 
 | Qui | Fait quoi |
 |---|---|
-| **Le LLM** (Ollama, `qwen2.5:3b` par défaut) | **Extrait seulement** les informations du texte libre du client : produit, cible, ambiances, notes, exigences, intensité, marché, volume, lancement, intention. Il doit choisir dans les **listes autorisées** (les mêmes que les chips du site) et **citer les mots exacts** du client. |
-| **Le code** | Vérifie chaque valeur : elle est rejetée si elle n'est pas dans la liste ou si la citation n'apparaît pas dans le message. Le code décide aussi des étapes, des questions (textes repris du site), des assemblages et des résumés. |
+| **Le LLM** (Ollama, `qwen2.5:3b` par défaut) | **Extrait** les informations du texte libre du client : produit, cible, ambiances, notes, exigences, intensité, marché, volume, lancement, intention. Il doit choisir dans les **listes autorisées** (les mêmes que les chips du site) et **citer les mots exacts** du client. À chaque proposition, il **explique** en une phrase pourquoi l’assemblage correspond au brief. |
+| **Le code** | Vérifie chaque valeur : elle est rejetée si elle n'est pas dans la liste ou si la citation n'apparaît pas dans le message. Vérifie aussi l'explication avant de l'afficher (voir ci-dessous). Le code décide des étapes, des questions (textes repris du site), des assemblages et des résumés. |
 | **La recherche** (embeddings `bge-m3`) | Classe les compositions proposables les plus proches du brief. |
 
-Le LLM n'écrit jamais de message au client. Il n'invente ni assemblage, ni note, ni prix, ni délai, ni promesse.
+Le LLM ne choisit jamais d'assemblage. Il n'invente ni note, ni prix, ni délai, ni promesse.
+
+### Une proposition à la fois, comme un conseiller
+
+1. **Révélation** : l’API montre **une seule carte**, la meilleure correspondance (`BLENDS_SHOWN = 1`
+   dans `app/vocab.py`). Elle confirme toujours les exigences du client.
+2. **« Vous avez autre chose ? »** : le client demande une autre proposition **en texte libre** dans le chat,
+   sans nouveau bouton. L’intention `another` est reconnue par mots-clés (« une autre », « autre chose »,
+   « pas celle-ci », « ça ne me plaît pas », « vous avez d’autres assemblages ? »…, sans accents ni majuscules)
+   et par le LLM d’extraction, toujours avec la citation exacte. Les autres intentions gardent la priorité :
+   le mot « expert » l’emporte, « échantillon » aussi ; « un autre produit », « un autre projet » ou le chip
+   « Autre » ne déclenchent rien. Si la demande change aussi le brief (« autre chose de plus boisé »),
+   c’est une modification du brief.
+3. L’API propose alors la composition **suivante** dans le classement de `Bank.search` pour le brief actuel,
+   en excluant toutes celles déjà montrées dans ce projet. La première du classement confirme les exigences ;
+   les suivantes peuvent être « à confirmer par nos experts » (`toConfirm`) et ne portent alors jamais
+   l’étiquette « Très proche de votre brief ».
+4. **Au plus 3 propositions** (`MAX_PROPOSALS = 3`). Une nouvelle demande, ou plus aucune composition
+   disponible, mène au message « Je vous propose d’échanger avec l’un de nos experts… », avec la même forme
+   que le chemin « aucun assemblage » (`blends: []`, `noMatch: true`) : le site affiche son bouton expert.
+
+**Mémoire des propositions.** L’API reste sans état. Chaque proposition ajoute la carte à
+`projectUpdates.proposedBlends`. Le site garde cette clé dans son état, la renvoie dans `projectState` au tour
+suivant et l’enregistre avec le projet (`progressFields`). Un échantillon ou un expert demandé sur une
+proposition précédente, encore visible dans le chat, porte bien sur cette composition. Un projet enregistré
+avant ce parcours (2 ou 3 assemblages, sans `proposedBlends`) compte ses assemblages comme déjà proposés ;
+ses données ne sont pas modifiées.
+
+### Un RAG complet
+
+1. **Retrieval** : `bge-m3` classe les compositions de la banque (`app/retrieval.py`).
+2. **Augmentation** : le brief (produit, cible, ambiance, exigences, intensité) et **la** composition proposée
+   (nom, famille, notes de tête / cœur / fond, tags) sont placés dans le prompt. Le code y ajoute les notes
+   du brief présentes dans cette composition (`notes_du_brief_presentes`). Les notes brutes du brief ne sont
+   pas envoyées : le modèle les recopiait dans des compositions qui ne les ont pas.
+3. **Génération** : `qwen2.5:3b` rédige, en vouvoyant le client, **une seule phrase** (25 mots au plus) qui cite
+   1 ou 2 notes de la composition (`llm.explain`). Ollama impose la forme de la réponse avec un **schéma JSON**
+   (*structured outputs*) : `{"why": "...", "notes": ["..."]}`, 1 à 2 notes. Le prompt est fixe (cache
+   Ollama) et ne contient **aucune phrase d’exemple** : le modèle 3b les recopiait mot pour mot.
+   L’introduction est **fixe**, écrite dans le code :
+
+   ```text
+   Voici l'assemblage qui correspond le mieux à votre projet :      (1re proposition)
+   Une autre proposition pour votre projet serait :                 (propositions suivantes)
+
+   phrase générée
+   ```
+
+**Pourquoi une composition par appel et 40 s ?** Le PC de démonstration n’a pas de carte graphique. Avec
+2 compositions dans un même appel, `qwen2.5:3b` écrivait des phrases identiques ou génériques (1 explication
+acceptée sur 3). Avec une composition, la réponse fait environ 55 tokens (limite `EXPLAIN_MAX_TOKENS` = 120) et
+prend 4 à 7 s sur CPU. Au pire, un tour cumule l’extraction (`LLM_TIMEOUT`, 45 s) et l’explication
+(`EXPLAIN_TIMEOUT`, 40 s), soit 85 s : la somme doit rester sous les **90 s** d’attente du site.
+
+Garde-fous, appliqués par le code et non confiés au LLM :
+
+- 1 ou 2 notes citées, et chacune doit exister dans les notes de tête, de cœur ou de fond de la composition
+  (comparaison sans accents ni majuscules) ;
+- la phrase doit citer au moins une note de la composition : une note entière ou un mot précis
+  (« cèdre » pour « bois de cèdre »), jamais un mot vague (« bois », « notes ») ;
+- **ambiance** : si la phrase donne à la composition une ambiance du brief (« floral », « doux », « frais »,
+  « boisé »…) que ni sa famille ni ses notes ne justifient, la réponse est refusée. Exemple réel : « subtilement
+  floral et douce » pour Encens Sacré (oriental, résineux). Les listes de mots sont dans `app/vocab.py`
+  (`AMBIANCE_TEXT_WORDS`, `AMBIANCE_EVIDENCE`) ;
+- **vérification du texte** : si la phrase mentionne une note du brief (avec les mêmes synonymes que la
+  recherche, `NOTE_SYNONYMS`) que la composition ne contient pas, même pour dire qu’elle est absente, la
+  réponse est refusée. Exemple réel : « grâce à ses notes vertes » pour Pétales Poudrés. Seules les notes sont
+  contrôlées, pas les mots d’ambiance comme « fraîcheur » ;
+- aucun autre produit que celui du brief (exemple réel : « enveloppe la bougie » pour un gel douche) ;
+- aucun chiffre, prix, délai, volume ni potentiel commercial dans le texte ;
+- réponse coupée ou JSON invalide : plan B ;
+- attente limitée à `EXPLAIN_TIMEOUT` (40 s par défaut), même si l’extraction a déjà appelé le LLM dans le même tour.
+
+Si une seule vérification échoue, si Ollama est arrêté ou trop lent, le message garde l’introduction sous forme
+de phrase fixe (plan B) : « Voici l’assemblage qui correspond le mieux à votre projet. » ou « Voici une autre
+proposition pour votre projet. ». La carte et la forme de la réponse ne changent pas. Le log indique
+`Explanation path: llm` ou `Explanation path: fallback` avec la raison, et `/health` le reprend dans
+`last_explanation`.
+
+Pour mesurer sur sa machine : `.venv\Scripts\python.exe scripts\measure_explain.py` (3 briefs, 1re et
+2e proposition : temps, verdict, réponse brute, texte final). `scripts\debug_explain_raw.py [rang]` affiche la
+réponse brute du LLM pour une composition, le nombre de tokens et le verdict de `check_explanation`.
 
 Le LLM est un complément, pas un point de blocage. Quand Ollama ne répond pas à temps
 (`LLM_TIMEOUT`), est arrêté ou renvoie un JSON invalide, l’API analyse le texte avec les
@@ -96,10 +178,11 @@ $env:CHAT_MODEL = "qwen2.5:7b"; .venv\Scripts\python.exe -m uvicorn app.main:app
 
 | Variable | Par défaut | Rôle |
 |---|---|---|
-| `CHAT_MODEL` | `qwen2.5:3b` | Modèle d'extraction |
+| `CHAT_MODEL` | `qwen2.5:3b` | Modèle d'extraction et d'explication |
 | `EMBED_MODEL` | `bge-m3` | Modèle d'embeddings |
 | `LLM_TIMEOUT` | `45` | Délai maximum (s) pour un message ; au-delà, l’analyse se fait par mots-clés |
 | `LLM_IMPORT_TIMEOUT` | `60` | Délai maximum (s) pour lire un document entier ; au-delà, analyse par mots-clés |
+| `EXPLAIN_TIMEOUT` | `40` | Délai maximum (s) pour l’explication de l’assemblage proposé ; au-delà, texte fixe. `LLM_TIMEOUT` + `EXPLAIN_TIMEOUT` doit rester sous 90 s |
 | `MATCH_THRESHOLD` | `0.80` | Score minimum pour l'étiquette « Très proche de votre brief » |
 | `NO_MATCH_THRESHOLD` | `0.55` | En dessous : « aucun assemblage ne correspond » → expert |
 | `STRICT_CONSTRAINTS` | `0` | `1` = ne jamais proposer une composition dont les exigences sont inconnues |
@@ -181,7 +264,7 @@ Pour une nouvelle composition sans nom, lancer le script :
 
 | Route | Rôle |
 |---|---|
-| `GET /health` | État de l'API, d'Ollama, des modèles installés, nombre de compositions gardées / exclues, dernière analyse (`last_extraction` : `llm` ou `keywords` et la raison) |
+| `GET /health` | État de l'API, d'Ollama, des modèles installés, nombre de compositions gardées / exclues, dernière analyse (`last_extraction` : `llm` ou `keywords` et la raison), dernière explication (`last_explanation` : `llm` ou `fallback`, la raison et la durée) |
 | `POST /atelier/chat` | Un tour de conversation (contrat de `getAssistantTurn`) |
 | `POST /atelier/brief/import` | Lecture d'un brief `.pdf`, `.docx` ou `.txt` (contrat de `analyzeBrief`) |
 | `POST /atelier/summary` | Résumé du brief : `{ fields, voice: "client" \| "sales" }` → `{ summary }` |
@@ -211,17 +294,16 @@ Réponse (raccourcie) :
 
 ```json
 {
-  "message": "Merci. Voici trois assemblages sélectionnés pour votre projet.",
+  "message": "Voici l'assemblage qui correspond le mieux à votre projet.",
   "chips": null, "multiple": false, "groups": null,
   "placeholder": "Une question sur ces assemblages ?",
   "step": "reveal",
   "projectUpdates": { "market": "Europe", "volume": "1 à 10 t", "launch": "6 à 12 mois",
-                      "potential": "élevé", "blends": ["…"] },
+                      "potential": "élevé", "blends": ["…"], "proposedBlends": ["…"] },
   "blends": [
     { "id": "menthe-givree", "name": "Menthe Givrée", "family": "Frais – aromatique",
       "top": "menthe poivrée, eucalyptus, citron vert", "heart": "concombre, feuille de violette",
-      "base": "musc, vétiver", "tags": "Naturel à 90 % · Vegan", "match": "Très proche de votre brief" },
-    { "id": "brise-de-calabre", "name": "Brise de Calabre", "…": "…", "liked": "Gel douche Sport Intense" }
+      "base": "musc, vétiver", "tags": "Naturel à 90 % · Vegan", "match": "Très proche de votre brief" }
   ]
 }
 ```
@@ -239,7 +321,11 @@ Réponse (raccourcie) :
 - La réponse n'a que les champs que la fonction du site renvoie pour ce cas. Les champs possibles sont :
   `message, chips, multiple, groups, placeholder, step, projectUpdates, blends, action, confirmation, recap,
   resume, entry, entryOptions, selected, selectedGroups, hint, changed, projectChoices, prefilled, prefilledFrom`.
-- Un seul champ est **ajouté** : `noMatch: true` quand aucun assemblage ne convient. Le site peut l'ignorer.
+- Un seul champ est **ajouté** à la réponse : `noMatch: true` quand aucun assemblage ne convient (ou après
+  3 propositions). Le site peut l'ignorer.
+- Une seule clé est **ajoutée** dans `projectUpdates` : `proposedBlends`, les assemblages déjà proposés dans ce
+  projet, que le site renvoie dans `projectState` (voir « Une proposition à la fois »).
+- En texte libre à l’étape `reveal`, « vous avez autre chose ? » donne la proposition suivante.
 - Pour `sample`, le numéro envoyé par le site (`orderNumber`) est conservé.
 
 ### `POST /atelier/brief/import`

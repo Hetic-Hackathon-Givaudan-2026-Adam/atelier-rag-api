@@ -100,8 +100,14 @@ def keyword_detect(text: str) -> dict:
         "launch": launch_from(text),
         "intent": None,
     }
-    if vocab.EXPERT_WORDS.search(text or ""):
+    t_n = vocab.strip_accents(text or "")
+    another = vocab.ANOTHER_WORDS.search(t_n)
+    # « ça ne me parle pas » = « it does not appeal to me », not « parler à un expert »
+    if vocab.EXPERT_WORDS.search(re.sub(r"ne me parle pas", " ", t_n)):
         d["intent"] = "expert"
+    elif another and not vocab.EXPLICIT_SAMPLE_WORDS.search(t_n):
+        # before SAMPLE_WORDS: « je voudrais essayer autre chose » asks for another blend
+        d["intent"] = "another"
     elif vocab.SAMPLE_WORDS.search(text or ""):
         d["intent"] = "sample"
     return d
@@ -274,10 +280,18 @@ class _Turn:
         kept = [b for b in blends if b.get("name", "").lower() not in rejected]
         if len(kept) == len(blends):
             return blends
-        extra = self.search(s, exclude_ids={b.get("id") for b in kept}).blends
-        out = (kept + extra)[:3]
-        return [({**{k: v for k, v in b.items() if k != "match"}, "match": vocab.MATCH_LABEL} if i == 0
-                 else {k: v for k, v in b.items() if k != "match"}) for i, b in enumerate(out)]
+        # no exclude_ids here: if the kept blend was the only one CONFIRMING the requirements,
+        # excluding it would turn the search into a no-match and leave a single card
+        kept_ids = {b.get("id") for b in kept}
+        found = self.bank.search(s, rejected=self.rejected, liked=self.liked,
+                                 k=vocab.BLENDS_SHOWN + len(kept)).blends
+        extra = [b for b in found if b.get("id") not in kept_ids]
+        out = [{k: v for k, v in b.items() if k != "match"} for b in (kept + extra)[:vocab.BLENDS_SHOWN]]
+        # honesty: "Très proche de votre brief" only on a first blend that really meets the
+        # client's requirements — never on one whose requirements are still "à confirmer"
+        if out and not out[0].get("toConfirm"):
+            out[0]["match"] = vocab.MATCH_LABEL
+        return out
 
     def offered(self, s: dict) -> list[dict]:
         """Blends currently offered: the project's own, else the bank's — never a rejected one."""
@@ -286,6 +300,68 @@ class _Turn:
         if s.get("noMatch"):
             return []
         return self.blend_set(s)[0]
+
+    # ---------------- one proposal at a time ----------------
+    @staticmethod
+    def proposed(s: dict) -> list[dict]:
+        """Blends already proposed in this project, oldest first (projectState.proposedBlends, kept by
+        the site). A project saved before this key existed: its blends count as already proposed."""
+        if s.get("proposedBlends") is not None:
+            return list(s.get("proposedBlends") or [])
+        return list(s.get("blends") or [])
+
+    def with_proposed(self, s: dict, blends: list[dict]) -> list[dict]:
+        out = self.proposed(s)
+        ids = {b.get("id") for b in out}
+        return out + [b for b in blends if b.get("id") not in ids]
+
+    def all_offered(self, s: dict) -> list[dict]:
+        """Blends the client can still click: the card on screen + the earlier proposals of the chat."""
+        offered = self.offered(s)
+        ids = {b.get("id") for b in offered}
+        return offered + [b for b in self.proposed(s) if b.get("id") not in ids]
+
+    def explain(self, s: dict, blend: dict, intro: str) -> str | None:
+        """Generation step of the RAG: intro + validated sentence, or None (fixed message).
+        Bounded by llm.EXPLAIN_TIMEOUT: with the extraction of this same turn it must stay
+        under the site's 90 s limit (see the comment on EXPLAIN_TIMEOUT in app/llm.py)."""
+        return llm.explain(s, blend, intro) if self.detect.use_llm else None
+
+    def expert_after_proposals(self, shown: list[dict]) -> dict:
+        """No further proposal (MAX_PROPOSALS reached or nothing left): same shape as the noMatch path,
+        so that the site shows its existing expert button. proposedBlends is sent again: blends becomes
+        [] and an older project (no proposedBlends yet) would otherwise forget its proposals."""
+        return {"message": vocab.MESSAGES["expertAfterProposals"], "step": "reveal",
+                "projectUpdates": {"blends": [], "proposedBlends": shown}, "blends": [], "noMatch": True,
+                "placeholder": STEPS["reveal"]["placeholder"]}
+
+    def another(self, s: dict) -> dict:
+        """« Vous avez autre chose ? » -> the NEXT blend of the ranking for the current brief, never one
+        already proposed in this project; after MAX_PROPOSALS (or when none is left) -> expert."""
+        shown = self.proposed(s)
+        if len(shown) >= vocab.MAX_PROPOSALS:
+            return self.expert_after_proposals(shown)
+        shown_ids = {b.get("id") for b in shown}
+        try:
+            # the ranking of Bank.search for the current brief, WITHOUT excluding the shown blends
+            # (excluding them would remove the one that confirms the requirements -> no-match): its
+            # first blend confirms the requirements, the next ones may be « à confirmer » (toConfirm,
+            # never labelled MATCH_LABEL) — the same blends as cards 2 and 3 of the former reveal.
+            r = self.bank.search(s, rejected=self.rejected, liked=self.liked,
+                                 k=len(shown) + vocab.BLENDS_SHOWN)
+        except retrieval.CatalogUnavailable:
+            return {"message": "Le catalogue Givaudan est indisponible. Vous pouvez transmettre votre brief à l’équipe.",
+                    "step": "reveal", "projectUpdates": {"blends": [], "proposedBlends": shown}, "blends": [],
+                    "noMatch": True, "placeholder": STEPS["reveal"]["placeholder"]}
+        log.info("Another proposal: %d already shown, %d candidates, no_match=%s, scores=%s",
+                 len(shown), r.candidates, r.no_match, r.scores)
+        blends = [b for b in r.blends if b.get("id") not in shown_ids][:vocab.BLENDS_SHOWN]
+        if r.no_match or not blends:
+            return self.expert_after_proposals(shown)
+        message = self.explain(s, blends[0], vocab.ANOTHER_INTRO) or vocab.ANOTHER_FIXED
+        return {"message": message, "step": "reveal",
+                "projectUpdates": {"blends": blends, "proposedBlends": self.with_proposed(s, blends)},
+                "blends": blends, "placeholder": STEPS["reveal"]["placeholder"]}
 
     def reveal_turn(self, s: dict, updates: dict, message: str | None = None, extra: dict | None = None) -> dict:
         """Reveal with fresh blends from the bank, or the no-match path (expert)."""
@@ -296,6 +372,8 @@ class _Turn:
             explanation = "Le catalogue Givaudan est indisponible. Vous pouvez transmettre votre brief à l’équipe."
         else:
             explanation = vocab.MESSAGES["noMatch"] if no_match else (message or STEPS["reveal"]["message"](s))
+            if blends and not no_match and message is None:
+                explanation = self.explain(s, blends[0], vocab.REVEAL_INTRO) or explanation
         t = {
             "message": explanation,
             "step": "reveal",
@@ -303,6 +381,8 @@ class _Turn:
             "blends": blends,
             "placeholder": STEPS["reveal"]["placeholder"],
         }
+        if blends:
+            t["projectUpdates"]["proposedBlends"] = self.with_proposed(s, blends)
         if no_match:
             t["noMatch"] = True  # blends = [] -> the site shows "Aucun ne me convient — échanger avec un expert"
         t.update(extra or {})
@@ -448,6 +528,8 @@ class _Turn:
         else:
             blends, no_match = self.offered(s), False
         u["blends"] = blends
+        if blends:
+            u["proposedBlends"] = self.with_proposed(s, blends)  # a new card in the chat counts as proposed
         t = {"message": vocab.MESSAGES["noMatch"] if no_match else E["updated"], "step": "reveal",
              "projectUpdates": u, "changed": changed, "blends": blends,
              "placeholder": STEPS["reveal"]["placeholder"]}
@@ -511,7 +593,9 @@ class _Turn:
         offered = None
         if action in ("expert", "sample"):
             offered = self.offered(s)
-        blend = next((b for b in (offered or []) if b.get("id") == inp.get("blendId")), None)
+        # the card on screen, or an earlier proposal still clickable in the chat (proposedBlends)
+        clickable = self.all_offered(s) if offered is not None else []
+        blend = next((b for b in clickable if b.get("id") == inp.get("blendId")), None)
         if action == "expert":
             return {"message": vocab.expert_message(s), "step": "done",
                     "projectUpdates": {"status": "expert", "blend": blend["id"] if blend else None, "projectName": name}}
@@ -564,10 +648,14 @@ class _Turn:
             det = self.detect(text) if text else None
             if det and det["intent"] == "expert":
                 return self.act(s, {"action": "expert"})
+            if det and det["intent"] == "another":
+                # « autre chose de plus boisé » changes the brief: the edit path answers
+                return self.read_edit_answer(s, inp, False) or self.another(s)
             offered = self.offered(s)
-            named = next((b for b in offered if text and b["name"].lower() in text.lower()), None)
+            clickable = self.all_offered(s)  # also an earlier proposal still visible in the chat
+            named = next((b for b in clickable if text and b["name"].lower() in text.lower()), None)
             if named or (det and det["intent"] == "sample"):
-                blend = named or (offered[0] if offered else None)
+                blend = named or (offered[0] if offered else (clickable[-1] if clickable else None))
                 if blend:
                     return {"message": f"Très bien. Voici le récapitulatif pour {blend['name']}.", "step": "reveal",
                             "projectUpdates": {}, "action": {"type": "sample", "blendId": blend["id"]}}

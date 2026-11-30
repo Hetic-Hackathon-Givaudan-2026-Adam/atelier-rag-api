@@ -118,6 +118,7 @@ def health():
         "compositions": {"kept": len(bank.compositions) if bank else 0, "excluded": len(bank.excluded) if bank else 0},
         "catalog_available": bool(bank and bank.compositions),
         "last_extraction": dict(llm.LAST_PATH),
+        "last_explanation": dict(llm.LAST_EXPLAIN),
     }
 
 
