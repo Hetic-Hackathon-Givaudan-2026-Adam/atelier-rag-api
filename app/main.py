@@ -18,10 +18,10 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import brief_import, llm, retrieval
+from . import brief_import, llm, questions, retrieval
 from .auth import Identity, delete_own_account, require_client, require_user
 from .engine import Engine
-from .schemas import (BriefAnalysis, ChatRequest, Composition, ErrorResponse, SummaryRequest, SummaryResponse,
+from .schemas import (BriefAnalysis, ChatRequest, Composition, ErrorResponse, ProjectState, SummaryRequest, SummaryResponse,
                       Turn)
 from .summary import build_brief_summary
 
@@ -153,6 +153,16 @@ def chat(req: ChatRequest, user: Annotated[Identity, Depends(require_client)]):
         return services.engine.turn(state, user_input, context)
     except retrieval.CatalogUnavailable as error:
         raise HTTPException(503, str(error)) from error
+
+
+class FreeQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    projectState: ProjectState
+
+
+@app.post("/atelier/question", tags=["Conversation"], summary="Poser une question sans modifier le brief")
+def free_question(req: FreeQuestion, user: Annotated[Identity, Depends(require_client)]):
+    return questions.answer(req.question, req.projectState.model_dump())
 
 
 class ProjectSave(BaseModel):

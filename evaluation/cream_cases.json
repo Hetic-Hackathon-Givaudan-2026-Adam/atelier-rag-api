@@ -1,0 +1,149 @@
+[
+  {
+    "id": "cream-strawberry",
+    "state": {
+      "step": "product"
+    },
+    "input": {
+      "type": "text",
+      "text": "Je veux créer une crème qui sent la fraise"
+    },
+    "expected": {
+      "step": "cream-application",
+      "updates": {
+        "product": "Crème",
+        "notes": [
+          "Fraise"
+        ]
+      }
+    }
+  },
+  {
+    "id": "hands-known-vegan",
+    "state": {
+      "step": "product"
+    },
+    "input": {
+      "type": "text",
+      "text": "Une crème pour les mains à la fraise, vegan"
+    },
+    "expected": {
+      "step": "cream-profile",
+      "updates": {
+        "product": "Crème pour les mains",
+        "notes": [
+          "Fraise"
+        ],
+        "constraints": [
+          "Vegan"
+        ]
+      }
+    }
+  },
+  {
+    "id": "face-answer",
+    "state": {
+      "step": "cream-application",
+      "notes": [
+        "Fraise"
+      ]
+    },
+    "input": {
+      "type": "chips",
+      "values": [
+        "Visage"
+      ]
+    },
+    "expected": {
+      "step": "cream-profile",
+      "updates": {
+        "product": "Crème pour le visage"
+      }
+    }
+  },
+  {
+    "id": "unknown-application",
+    "state": {
+      "step": "cream-application",
+      "notes": [
+        "Fraise"
+      ]
+    },
+    "input": {
+      "type": "text",
+      "text": "Je ne sais pas"
+    },
+    "expected": {
+      "step": "cream-application",
+      "updates": {}
+    }
+  },
+  {
+    "id": "sweet-strawberry",
+    "state": {
+      "step": "cream-profile",
+      "notes": [
+        "Fraise"
+      ]
+    },
+    "input": {
+      "type": "chips",
+      "values": [
+        "Fraise façon bonbon"
+      ]
+    },
+    "expected": {
+      "step": "constraints",
+      "updates": {
+        "ambiance": [
+          "Gourmand"
+        ]
+      }
+    }
+  },
+  {
+    "id": "uncertain-profile",
+    "state": {
+      "step": "cream-profile",
+      "notes": [
+        "Fraise"
+      ]
+    },
+    "input": {
+      "type": "text",
+      "text": "Je ne sais pas encore"
+    },
+    "expected": {
+      "step": "cream-explore",
+      "updates": {}
+    }
+  },
+  {
+    "id": "cream-no-scent",
+    "state": {
+      "step": "product"
+    },
+    "input": {
+      "type": "text",
+      "text": "Une crème pour le corps"
+    },
+    "expected": {
+      "step": "ambiance",
+      "updates": {
+        "product": "Crème pour le corps",
+        "notes": []
+      }
+    }
+  },
+  {
+    "id": "non-cream",
+    "state": {
+      "step": "product"
+    },
+    "input": {
+      "type": "text",
+      "text": "Je souhaite une bougie boisée"
+    },
+    "expected": null
+  }
+]

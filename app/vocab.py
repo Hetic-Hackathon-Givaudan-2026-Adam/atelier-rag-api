@@ -37,7 +37,7 @@ DEFAULT_PLACEHOLDER = "Décrivez votre projet…"
 STEPS: dict[str, dict] = {
     "product": {
         "message": _product_message,
-        "chips": ["Parfum fin", "Soin du corps", "Bain & douche", "Maison", "Bougie", "Linge", "Autre"],
+        "chips": ["Parfum", "Soin du corps", "Bain & douche", "Maison", "Linge", "Autre"],
         "multiple": False,
         "placeholder": "Ex. : Un gel douche pour une nouvelle gamme destinée aux sportifs.",
     },
@@ -102,6 +102,7 @@ DEFAULTS = {
 
 # product chips -> label shown on the project card
 PRODUCT_CHIPS = {
+    "Parfum": "Parfum fin",
     "Parfum fin": "Parfum fin",
     "Soin du corps": "Soin du corps",
     "Bain & douche": "Bain & douche",

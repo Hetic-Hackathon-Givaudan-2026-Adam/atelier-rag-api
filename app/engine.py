@@ -14,7 +14,7 @@ import json
 import logging
 import re
 
-from . import llm, retrieval, vocab
+from . import cream_flow, llm, retrieval, vocab
 from .retrieval import Bank, label_liked
 from .vocab import EDIT as E, KEYWORDS as K, STEPS
 
@@ -638,10 +638,24 @@ class _Turn:
                 t["entryOptions"] = ["project", "chat", "import"]
             return t
         inp = user_input
+        cream_turn = cream_flow.turn(s, inp)
+        if cream_turn is not None:
+            return cream_turn
         if inp.get("type") == "action":
             return self.act(s, inp)
 
         step = s.get("step")
+        text = (inp.get("text") or "").strip()
+        other = inp.get("type") == "chips" and (inp.get("values") or []) == ["Autre"]
+        if (step == "product" and (other or text.lower().rstrip(".!?") == "autre")) or (
+            step == "product-detail" and (not text or text.lower().rstrip(".!?") == "autre")
+        ):
+            return {"message": "Quel produit souhaitez-vous parfumer ? Décrivez-le avec vos propres mots.",
+                    "placeholder": "Ex. : Un shampoing, un déodorant ou un produit d’entretien.",
+                    "step": "product-detail", "chips": None, "multiple": False, "projectUpdates": {}}
+        if step == "product-detail" and inp.get("type") == "text" and text:
+            updates = {"product": text}
+            return self.ask("ambiance", {**s, **updates}, {"projectUpdates": updates})
         # after the reveal: free text can ask for a sample or an expert
         if step == "reveal":
             text = inp.get("text") or ""

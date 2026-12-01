@@ -1,0 +1,72 @@
+[
+  {
+    "id": "besoin_precis",
+    "input": "Une crème pour les mains à la fraise.",
+    "expected": "Conserver produit, application et fraise ; ne pas redemander les informations connues.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "autre_senteur",
+    "input": "Une crème pour le visage à l’orange.",
+    "expected": "Conserver orange et visage ; ne pas demander à nouveau quelle senteur est souhaitée.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "produit_seul",
+    "input": "Je veux créer une crème.",
+    "expected": "Préciser l’application, puis demander s’il existe une idée de senteur.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "hesitation",
+    "input": "Je ne sais pas quelle odeur choisir.",
+    "expected": "Accompagner l’hésitation ; permettre de laisser la senteur à préciser.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "ambiance",
+    "input": "Je voudrais une crème qui évoque un moment de détente.",
+    "expected": "Retenir l’ambiance sans inventer d’ingrédient.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "exigence",
+    "input": "Une crème à la vanille, avec une fragrance vegan.",
+    "expected": "Conserver vanille et vegan ; ne pas promettre la conformité d’une référence.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "question_libre",
+    "input": "Quelle différence entre une senteur fraîche et gourmande ?",
+    "expected": "Répondre sans modifier le brief ni avancer l’étape ; permettre une réponse au brief ensuite.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "correction",
+    "input": "Finalement, je préfère la rose à la fraise.",
+    "expected": "Remplacer la senteur explicitement corrigée ; ne pas conserver la fraise comme souhait actuel.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "sans_correspondance",
+    "input": "Je veux une senteur qui n’existe pas dans les propositions reçues.",
+    "expected": "Ne pas inventer de composition ; proposer l’affinage ou un parfumeur.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  },
+  {
+    "id": "brief_rapide",
+    "input": "Je veux préparer mon brief avec ces informations pour le moment.",
+    "expected": "Permettre un récapitulatif modifiable ; laisser les champs inconnus à préciser.",
+    "status": "À évaluer sur le prototype",
+    "origin": "Exemple synthétique — pas une conversation client"
+  }
+]
